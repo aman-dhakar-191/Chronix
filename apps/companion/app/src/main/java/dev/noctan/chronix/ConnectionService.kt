@@ -42,13 +42,12 @@ class ConnectionService : Service(), TitanGatt.Listener {
                 ACTION_SYNC_TIME ->
                     if (g != null) g.sendTimeSync() else Log.ring("Connect to the watch first, then tap Sync time")
                 ACTION_SEND_TEST_NOTIFICATION ->
-                    if (g != null) g.sendNotification("Chronix", "Test", "Hello from Chronix")
+                    if (g != null) g.sendNotification("Chronix test", "Hello from Chronix")
                     else Log.ring("Connect to the watch first, then send a test notification")
                 ACTION_FORWARD_NOTIFICATION ->
                     g?.sendNotification(
-                        intent.getStringExtra(EXTRA_APP) ?: "",
-                        intent.getStringExtra(EXTRA_TITLE) ?: "",
-                        intent.getStringExtra(EXTRA_TEXT) ?: "",
+                        intent.getStringExtra(EXTRA_HEADING) ?: "",
+                        intent.getStringExtra(EXTRA_BODY) ?: "",
                     )   // dropped silently if not connected
                 else -> return@let
             }
@@ -113,9 +112,8 @@ class ConnectionService : Service(), TitanGatt.Listener {
         const val ACTION_SYNC_TIME = "dev.noctan.chronix.SYNC_TIME"
         const val ACTION_SEND_TEST_NOTIFICATION = "dev.noctan.chronix.TEST_NOTIFICATION"
         const val ACTION_FORWARD_NOTIFICATION = "dev.noctan.chronix.FORWARD_NOTIFICATION"
-        const val EXTRA_APP = "app"
-        const val EXTRA_TITLE = "title"
-        const val EXTRA_TEXT = "text"
+        const val EXTRA_HEADING = "heading"
+        const val EXTRA_BODY = "body"
         private const val CHANNEL = "watch"
         private const val PREFS = "chronix"
         private const val KEY_ADDRESS = "address"
@@ -132,8 +130,8 @@ class ConnectionService : Service(), TitanGatt.Listener {
         fun sendTestNotification(ctx: Context) =
             send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_SEND_TEST_NOTIFICATION))
         /** Forward a phone notification the user chose to mirror to the watch. */
-        fun forwardNotification(ctx: Context, app: String, title: String, text: String) =
+        fun forwardNotification(ctx: Context, heading: String, body: String) =
             send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_FORWARD_NOTIFICATION)
-                .putExtra(EXTRA_APP, app).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_TEXT, text))
+                .putExtra(EXTRA_HEADING, heading).putExtra(EXTRA_BODY, body))
     }
 }

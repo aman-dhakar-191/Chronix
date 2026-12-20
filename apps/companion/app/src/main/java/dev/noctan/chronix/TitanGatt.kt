@@ -72,7 +72,7 @@ class TitanGatt(
     fun previewCommands() {
         val t = TitanCommands.timeSync()
         listener.onLog("time-sync → 0x27F1: ${TitanCommands.hex(t.bytes)}")
-        val n = TitanCommands.notification("Chronix", "Test", "Hello from Chronix", seq)
+        val n = TitanCommands.notification("Chronix test", "Hello from Chronix", seq)
         listener.onLog("notification → 0x27F6: ${TitanCommands.hex(n.bytes)}")
     }
 
@@ -83,8 +83,8 @@ class TitanGatt(
     }
 
     /** Push a phone notification to the watch. Gated; sends only when enabled. */
-    fun sendNotification(app: String, title: String, body: String): Boolean =
-        writeCommand(TitanCommands.notification(app, title, body, seq++))
+    fun sendNotification(heading: String, body: String): Boolean =
+        writeCommand(TitanCommands.notification(heading, body, seq++))
 
     /**
      * The one place that actually writes a command to the watch. It refuses any

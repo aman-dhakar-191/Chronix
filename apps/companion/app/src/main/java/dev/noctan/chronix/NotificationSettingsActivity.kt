@@ -3,8 +3,11 @@ package dev.noctan.chronix
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.Switch
@@ -14,13 +17,15 @@ import androidx.appcompat.app.AppCompatActivity
 /**
  * Lets the user turn phone-notification forwarding on and pick which apps forward.
  * Forwarding is off until they switch it on here, so nothing leaves the phone by
- * default. It also points them to grant notification access, which Android
- * requires before the listener runs.
+ * default. It points them to grant notification access (Android requires it), and
+ * lists launchable apps with the ones they'll likely want first.
  */
 class NotificationSettingsActivity : AppCompatActivity() {
 
-    private lateinit var apps: List<Pair<String, String>>   // package to label
+    private lateinit var all: List<Pair<String, String>>    // package to label, display order
+    private var shown: List<Pair<String, String>> = emptyList()
     private lateinit var listView: ListView
+    private lateinit var adapter: ArrayAdapter<String>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,33 +44,64 @@ class NotificationSettingsActivity : AppCompatActivity() {
         }
         sw.setOnCheckedChangeListener { _, on -> NotificationPrefs.setEnabled(this, on) }
 
+        val search = EditText(this).apply { hint = "Search apps" }
         val pick = TextView(this).apply { text = "Apps to forward:" }
 
         listView = ListView(this).apply { choiceMode = ListView.CHOICE_MODE_MULTIPLE }
-        apps = loadApps()
-        listView.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_multiple_choice, apps.map { it.second })
-        val chosen = NotificationPrefs.apps(this)
-        apps.forEachIndexed { i, (pkg, _) -> if (pkg in chosen) listView.setItemChecked(i, true) }
-        listView.setOnItemClickListener { _, _, _, _ -> saveChecked() }
+        all = loadApps()
+        adapter = ArrayAdapter(this, android.R.layout.simple_list_item_multiple_choice, mutableListOf())
+        listView.adapter = adapter
+        show(all)
 
-        root.addView(warn); root.addView(grant); root.addView(sw); root.addView(pick)
+        listView.setOnItemClickListener { _, _, pos, _ ->
+            val pkg = shown[pos].first
+            val set = NotificationPrefs.apps(this).toMutableSet()
+            if (listView.isItemChecked(pos)) set += pkg else set -= pkg
+            NotificationPrefs.setApps(this, set)
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim()?.lowercase().orEmpty()
+                show(if (q.isEmpty()) all else all.filter { it.second.lowercase().contains(q) })
+            }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+
+        root.addView(warn); root.addView(grant); root.addView(sw); root.addView(search); root.addView(pick)
         root.addView(listView, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
     }
 
-    private fun saveChecked() {
-        val checked = listView.checkedItemPositions
-        val set = mutableSetOf<String>()
-        for (i in apps.indices) if (checked.get(i)) set += apps[i].first
-        NotificationPrefs.setApps(this, set)
+    private fun show(items: List<Pair<String, String>>) {
+        shown = items
+        adapter.clear()
+        adapter.addAll(items.map { it.second })
+        val chosen = NotificationPrefs.apps(this)
+        items.forEachIndexed { i, (pkg, _) -> listView.setItemChecked(i, pkg in chosen) }
     }
 
-    /** User-facing apps (ones with a launcher), minus ourselves, sorted by name. */
+    /** Launchable apps, with likely-wanted ones first: recent notifiers, then common apps, then the rest A–Z. */
     private fun loadApps(): List<Pair<String, String>> {
         val pm = packageManager
-        return pm.getInstalledApplications(0)
-            .filter { pm.getLaunchIntentForPackage(it.packageName) != null && it.packageName != packageName }
-            .map { it.packageName to pm.getApplicationLabel(it).toString() }
-            .sortedBy { it.second.lowercase() }
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val labels = pm.queryIntentActivities(launcher, 0)
+            .asSequence()
+            .map { it.activityInfo.packageName }
+            .filter { it != packageName }
+            .distinct()
+            .associateWith { runCatching { pm.getApplicationLabel(pm.getApplicationInfo(it, 0)).toString() }.getOrDefault(it) }
+
+        val common = listOf(
+            "com.whatsapp", "org.telegram.messenger", "com.instagram.android", "com.google.android.gm",
+            "com.google.android.apps.messaging", "com.android.messaging", "com.samsung.android.messaging",
+            "com.google.android.dialer", "com.android.dialer", "com.samsung.android.dialer",
+        )
+        val recent = NotificationPrefs.recent(this)
+
+        val ordered = LinkedHashSet<String>()
+        (recent + common).forEach { if (it in labels) ordered += it }
+        labels.keys.sortedBy { labels[it]!!.lowercase() }.forEach { ordered += it }
+        return ordered.map { it to labels[it]!! }
     }
 }

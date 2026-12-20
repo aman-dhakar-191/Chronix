@@ -66,7 +66,7 @@ class MainActivity : AppCompatActivity() {
             // Builds the decoded packets and shows their exact bytes. Sends nothing.
             val t = TitanCommands.timeSync()
             Log.ring("time-sync → 0x27F1: ${TitanCommands.hex(t.bytes)}")
-            val n = TitanCommands.notification("Chronix", "Test", "Hello from Chronix", 0x40)
+            val n = TitanCommands.notification("Chronix test", "Hello from Chronix", 0x40)
             Log.ring("notification → 0x27F6: ${TitanCommands.hex(n.bytes)}")
         }
         syncTime.setOnClickListener {

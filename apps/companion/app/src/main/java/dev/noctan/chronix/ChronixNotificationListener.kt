@@ -18,16 +18,27 @@ class ChronixNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return                                   // never forward our own
-        if (!NotificationPrefs.shouldForward(this, pkg)) return
         // Skip ongoing/foreground notifications (music, downloads, our own service bar).
         if (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT != 0) return
+
+        // Remember who posts, so the picker can list recent apps first.
+        NotificationPrefs.noteRecent(this, pkg)
+
+        if (!NotificationPrefs.shouldForward(this, pkg)) return
 
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().take(200)
         if (title.isBlank() && text.isBlank()) return
 
-        ConnectionService.forwardNotification(this, appLabel(pkg), title, text)
+        // Heading = app, plus the title when it adds something (e.g. "WhatsApp · Mom").
+        val app = appLabel(pkg)
+        val heading = listOfNotNull(
+            app.takeIf { it.isNotBlank() },
+            title.takeIf { it.isNotBlank() && it != app },
+        ).joinToString(" · ").ifBlank { app }
+
+        ConnectionService.forwardNotification(this, heading, text)
     }
 
     private fun appLabel(pkg: String): String = runCatching {

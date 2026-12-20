@@ -121,20 +121,23 @@ object TitanCommands {
      * A phone notification pushed to the watch.
      *
      * Channel 0x0B carries app records. The body is:
-     *   00 00 | 01 01 01 | TYPE | 00 00 | <len+app> <len+title> <len+body>
-     * where each string is a little-endian 4-byte length followed by its UTF-8
-     * bytes. Captured proof: a notification from this very project ("titan-watch:
-     * Claude", with a long body) came through with exactly this shape.
+     *   00 00 | 01 01 01 | TYPE | 00 00 | <field> 00 <field> 00 <field>
+     * where each field is a little-endian 4-byte length then its UTF-8 bytes, and
+     * a single 0x00 separates one field from the next (there is NO 0x00 after the
+     * last field). The three fields are [heading, heading, body] — the official
+     * app sends the heading twice, then the body. Getting the separators wrong is
+     * what made an earlier build show only the first word.
      *
-     * [app] is the sending app's label, [title] its title, [body] its text.
+     * Verified: this builder reproduces captured notification frames byte-for-byte.
      */
-    fun notification(app: String, title: String, body: String, seq: Int): Packet {
+    fun notification(heading: String, body: String, seq: Int): Packet {
         fun field(s: String): ByteArray {
             val b = s.toByteArray(Charsets.UTF_8)
             return u32le(b.size) + b
         }
-        val payload = byteArrayOf(0x00, 0x00, 0x01, 0x01, 0x01, FRAME_TYPE_NOTIFICATION.toByte(), 0x00, 0x00) +
-            field(app) + field(title) + field(body)
+        val sep = byteArrayOf(0x00)
+        val fields = field(heading) + sep + field(heading) + sep + field(body)
+        val payload = byteArrayOf(0x00, 0x00, 0x01, 0x01, 0x01, FRAME_TYPE_NOTIFICATION.toByte(), 0x00, 0x00) + fields
         return Packet(Kind.NOTIFICATION, Slot.WRITE_27F6, frame(channel = 0x0B, seq = seq, body = payload))
     }
 
