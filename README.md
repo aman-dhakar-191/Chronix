@@ -8,7 +8,7 @@ flashes a watch; the firmware/ folder is research only.
 
 ## Layout
 - `apps/inspector/` — read-only Bluetooth inspector (first app to ship).
-- `apps/companion/` — full companion app (time sync, notifications, health). Later.
+- `apps/companion/` — companion app (time sync, phone notifications, custom faces). Skeleton in place.
 - `watchfaces/` — DialCustom watch-face packer and faces.
 - `protocol/` — BLE protocol notes and a shared Kotlin library.
 - `firmware/` — firmware research only. No flashing tooling runs.

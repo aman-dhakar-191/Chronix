@@ -1,0 +1,102 @@
+package dev.noctan.chronix
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+
+/**
+ * Chronix companion, v1 skeleton. Scan, pick the watch, and keep a background
+ * connection that reads device info and logs the watch's own notifications.
+ *
+ * v1 goal (time sync, phone notifications, custom faces) is built on top of this
+ * once the command bytes are decoded from the official app's Bluetooth log.
+ * This skeleton sends nothing to the watch.
+ */
+@SuppressLint("MissingPermission")
+class MainActivity : AppCompatActivity() {
+
+    private val main = Handler(Looper.getMainLooper())
+    private val found = linkedMapOf<String, android.bluetooth.BluetoothDevice>()
+    private lateinit var adapter: ArrayAdapter<String>
+    private lateinit var logView: TextView
+    private val onLog: (String) -> Unit = { line -> main.post { logView.append("\n$line") } }
+
+    private val bt by lazy { getSystemService(BluetoothManager::class.java).adapter }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
+        val scan = Button(this).apply { text = "Scan for watch" }
+        val copy = Button(this).apply { text = "Copy log" }
+        val list = ListView(this)
+        adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
+        list.adapter = adapter
+        logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; text = Log.snapshot() }
+        root.addView(scan); root.addView(copy)
+        root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1.6f))
+        setContentView(root)
+
+        scan.setOnClickListener { if (hasPerms()) startScan() else ActivityCompat.requestPermissions(this, perms, 1) }
+        copy.setOnClickListener {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("chronix log", Log.snapshot()))
+        }
+        list.setOnItemClickListener { _, _, pos, _ ->
+            stopScan()
+            val device = found.values.elementAt(pos)
+            Log.ring("Connecting to ${device.address} in the background service")
+            ConnectionService.start(this, device.address)
+        }
+        Log.observe(onLog)
+    }
+
+    private val perms: Array<String>
+        get() = buildList {
+            if (Build.VERSION.SDK_INT >= 31) { add(Manifest.permission.BLUETOOTH_SCAN); add(Manifest.permission.BLUETOOTH_CONNECT) }
+            else add(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.toTypedArray()
+
+    private fun hasPerms() = perms.all { ActivityCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val d = result.device
+            if (found.put(d.address, d) == null) {
+                val name = result.scanRecord?.deviceName ?: d.name ?: "(no name)"
+                val tag = if (name.contains("titan", true)) "★ " else ""
+                adapter.add("$tag$name  ${d.address}  ${result.rssi} dBm")
+            }
+        }
+    }
+
+    private fun startScan() {
+        found.clear(); adapter.clear()
+        Log.ring("Scanning 15s — tap your watch to connect")
+        bt.bluetoothLeScanner?.startScan(null,
+            ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
+        main.postDelayed({ stopScan() }, 15_000)
+    }
+
+    private fun stopScan() { runCatching { bt.bluetoothLeScanner?.stopScan(scanCallback) } }
+
+    override fun onDestroy() { stopScan(); Log.unobserve(onLog); super.onDestroy() }
+}
