@@ -18,6 +18,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -68,7 +69,13 @@ class MainActivity : AppCompatActivity() {
         list.adapter = adapter
         logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; text = Log.snapshot() }
         root.addView(scan); root.addView(preview); root.addView(syncTime)
-        root.addView(testNotif); root.addView(notifSettings); root.addView(uploadFace); root.addView(copy)
+        root.addView(testNotif); root.addView(notifSettings); root.addView(uploadFace)
+        val agentSwitch = Switch(this).apply {
+            text = "Let AI agents use the watch (Agent Bridge)"
+            isChecked = AgentPrefs.isEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on -> AgentPrefs.setEnabled(this@MainActivity, on) }
+        }
+        root.addView(agentSwitch); root.addView(copy)
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1.6f))
         setContentView(root)

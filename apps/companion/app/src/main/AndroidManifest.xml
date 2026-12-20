@@ -31,6 +31,12 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <activity android:name=".NotificationSettingsActivity" android:exported="false" />
+        <!-- Agent Bridge: agent apps bind this to use Chronix's watch tools. -->
+        <service android:name=".ChronixAgentService" android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.amandhakar.agenttools.TOOL_SERVICE" />
+            </intent-filter>
+        </service>
         <service
             android:name=".ChronixNotificationListener"
             android:exported="false"

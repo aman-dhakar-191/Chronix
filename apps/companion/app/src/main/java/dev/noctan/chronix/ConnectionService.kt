@@ -83,6 +83,10 @@ class ConnectionService : Service(), TitanGatt.Listener {
 
     override fun onState(state: String) {
         update(state)
+        WatchState.address = address
+        WatchState.connected = state.startsWith("Ready")
+        if (!WatchState.connected) { WatchState.battery = null }
+        WatchState.changed()
         if (state.startsWith("Disconnected")) scheduleReconnect()
         else if (state.startsWith("Ready")) retries = 0
     }

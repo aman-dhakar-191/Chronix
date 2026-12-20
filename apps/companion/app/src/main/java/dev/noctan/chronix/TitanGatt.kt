@@ -281,7 +281,9 @@ class TitanGatt(
             TitanUuids.MANUFACTURER -> "Manufacturer"
             else -> c.uuid.toString()
         }
-        listener.onDeviceInfo(name, String(value, Charsets.UTF_8).trim())
+        val text = String(value, Charsets.UTF_8).trim()
+        if (c.uuid == TitanUuids.MODEL_NUMBER) { WatchState.model = text; WatchState.changed() }
+        listener.onDeviceInfo(name, text)
         readNext(g)
     }
 
@@ -304,6 +306,7 @@ class TitanGatt(
     }
 
     private fun logFrame(uuid: UUID, value: ByteArray) {
+        if (uuid == TitanUuids.NOTIFY_27F7) WatchState.onNotifyFrame(value)   // pull battery/firmware
         val short = uuid.toString().substring(4, 8).uppercase()
         listener.onLog("0x$short ← ${value.joinToString("") { "%02x".format(it) }}")
     }
