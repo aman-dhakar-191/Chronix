@@ -1,0 +1,26 @@
+name: inspector
+on:
+  push:
+    paths: ["apps/inspector/**", ".github/workflows/inspector.yml"]
+  pull_request:
+    paths: ["apps/inspector/**"]
+  workflow_dispatch:
+defaults:
+  run:
+    working-directory: apps/inspector
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+      - name: Refuse any code that writes to the watch
+        run: |
+          if grep -rnE "write(Characteristic|Descriptor)|setCharacteristicNotification|createBond" app/src; then
+            echo "Write/notify/bond call found: the inspector must stay read-only"; exit 1; fi
+      - run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: inspector-debug, path: apps/inspector/app/build/outputs/apk/debug/*.apk }

@@ -1,0 +1,107 @@
+package dev.noctan.titanwatch
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+
+/**
+ * Scan for the watch, tap it, get a read-only dump of its Bluetooth services
+ * and a guess at which SDK and chip it uses, then share the dump.
+ */
+@SuppressLint("MissingPermission")
+class MainActivity : AppCompatActivity() {
+
+    private val main = Handler(Looper.getMainLooper())
+    private val found = linkedMapOf<String, BluetoothDevice>()
+    private lateinit var adapter: ArrayAdapter<String>
+    private lateinit var logView: TextView
+    private var lastReport = ""
+    private var inspector: GattInspector? = null
+
+    private val bt by lazy { getSystemService(BluetoothManager::class.java).adapter }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
+        val scan = Button(this).apply { text = "Scan (Titan watches first)" }
+        val share = Button(this).apply { text = "Share dump" }
+        val list = ListView(this)
+        adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
+        list.adapter = adapter
+        logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f }
+        root.addView(scan); root.addView(share)
+        root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1.4f))
+        setContentView(root)
+
+        scan.setOnClickListener { if (hasPerms()) startScan() else askPerms() }
+        share.setOnClickListener {
+            if (lastReport.isNotBlank()) startActivity(Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, lastReport),
+                "Share GATT dump"))
+        }
+        list.setOnItemClickListener { _, _, pos, _ ->
+            stopScan()
+            val device = found.values.elementAt(pos)
+            inspector?.close()
+            logView.text = ""
+            inspector = GattInspector(this,
+                log = { s -> main.post { logView.append(s + "\n") } },
+                onDone = { r -> main.post { lastReport = r } }).also { it.inspect(device) }
+        }
+    }
+
+    private val perms: Array<String>
+        get() = if (Build.VERSION.SDK_INT >= 31)
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    private fun hasPerms() = perms.all {
+        ActivityCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun askPerms() = ActivityCompat.requestPermissions(this, perms, 1)
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val d = result.device
+            if (found.containsKey(d.address)) return
+            found[d.address] = d
+            val name = result.scanRecord?.deviceName ?: d.name ?: "(no name)"
+            val tag = if (name.contains("titan", ignoreCase = true)) "★ " else ""
+            val services = result.scanRecord?.serviceUuids?.joinToString { VendorFingerprint.name(it.uuid) } ?: ""
+            adapter.add("$tag$name  ${d.address}  ${result.rssi} dBm\n$services")
+        }
+    }
+
+    private fun startScan() {
+        found.clear(); adapter.clear()
+        logView.text = "Scanning for 15 s. Tap a device to inspect it (read-only).\n"
+        bt.bluetoothLeScanner?.startScan(null,
+            ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
+        main.postDelayed({ stopScan() }, 15_000)
+    }
+
+    private fun stopScan() { bt.bluetoothLeScanner?.stopScan(scanCallback) }
+
+    override fun onDestroy() { stopScan(); inspector?.close(); super.onDestroy() }
+}
