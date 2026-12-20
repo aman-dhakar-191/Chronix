@@ -44,17 +44,25 @@ class MainActivity : AppCompatActivity() {
         val pad = (16 * resources.displayMetrics.density).toInt()
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
         val scan = Button(this).apply { text = "Scan for watch" }
+        val preview = Button(this).apply { text = "Preview command bytes" }
         val copy = Button(this).apply { text = "Copy log" }
         val list = ListView(this)
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
         list.adapter = adapter
         logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; text = Log.snapshot() }
-        root.addView(scan); root.addView(copy)
+        root.addView(scan); root.addView(preview); root.addView(copy)
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1.6f))
         setContentView(root)
 
         scan.setOnClickListener { if (hasPerms()) startScan() else ActivityCompat.requestPermissions(this, perms, 1) }
+        preview.setOnClickListener {
+            // Builds the decoded packets and shows their exact bytes. Sends nothing.
+            val t = TitanCommands.timeSync()
+            Log.ring("time-sync → 0x27F1: ${TitanCommands.hex(t.bytes)}")
+            val n = TitanCommands.notification("Chronix", "Test", "Hello from Chronix", 0x40)
+            Log.ring("notification → 0x27F6: ${TitanCommands.hex(n.bytes)}")
+        }
         copy.setOnClickListener {
             val cm = getSystemService(android.content.ClipboardManager::class.java)
             cm.setPrimaryClip(android.content.ClipData.newPlainText("chronix log", Log.snapshot()))

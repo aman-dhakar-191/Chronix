@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.os.Build
 import java.util.UUID
@@ -55,19 +56,58 @@ class TitanGatt(
         gatt?.disconnect(); gatt?.close(); gatt = null
     }
 
+    private var observe = false
+    /** Notification frames carry a sequence number that climbs by one each time. */
+    private var seq = 0x40
+
     /**
-     * Placeholder for the future command path. It refuses until the protocol is
-     * confirmed, so no command can reach the watch before it is understood.
+     * Build the time-sync and a sample notification packet and LOG their exact
+     * bytes, sending nothing. Safe to run against a real watch: it is a preview
+     * so the decoded bytes can be checked on-device before any send is enabled.
      */
-    fun sendCommand(payload: ByteArray): Boolean {
-        if (!COMMANDS_ENABLED) {
-            listener.onLog("sendCommand blocked: command protocol not confirmed yet (${payload.size} bytes withheld)")
-            return false
-        }
-        return false // wired up once the protocol is decoded
+    fun previewCommands() {
+        val t = TitanCommands.timeSync()
+        listener.onLog("time-sync → 0x27F1: ${TitanCommands.hex(t.bytes)}")
+        val n = TitanCommands.notification("Chronix", "Test", "Hello from Chronix", seq)
+        listener.onLog("notification → 0x27F6: ${TitanCommands.hex(n.bytes)}")
     }
 
-    private var observe = false
+    /** Set the watch clock to the phone's current time. Gated; sends only when enabled. */
+    fun sendTimeSync(): Boolean = writeCommand(TitanCommands.timeSync())
+
+    /** Push a phone notification to the watch. Gated; sends only when enabled. */
+    fun sendNotification(app: String, title: String, body: String): Boolean =
+        writeCommand(TitanCommands.notification(app, title, body, seq++))
+
+    /**
+     * The one place that actually writes a command to the watch. It refuses while
+     * [COMMANDS_ENABLED] is false, so no command can reach the watch before the
+     * protocol is confirmed and Aman has said yes to the first real send.
+     */
+    fun writeCommand(packet: TitanCommands.Packet): Boolean {
+        if (!COMMANDS_ENABLED) {
+            listener.onLog("send blocked (COMMANDS_ENABLED=false): ${TitanCommands.hex(packet.bytes)} would go to ${packet.slot}")
+            return false
+        }
+        val g = gatt ?: return false
+        val uuid = when (packet.slot) {
+            TitanCommands.Slot.WRITE_27F1 -> TitanUuids.WRITE_27F1
+            TitanCommands.Slot.WRITE_27F6 -> TitanUuids.WRITE_27F6
+        }
+        val c = g.getService(TitanUuids.SVC_27F0)?.getCharacteristic(uuid) ?: run {
+            listener.onLog("send failed: characteristic $uuid not found"); return false
+        }
+        return if (Build.VERSION.SDK_INT >= 33) {
+            g.writeCharacteristic(c, packet.bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) ==
+                BluetoothStatusCodes.SUCCESS
+        } else {
+            @Suppress("DEPRECATION") run {
+                c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                c.value = packet.bytes
+                g.writeCharacteristic(c)
+            }
+        }
+    }
 
     private val cb = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {

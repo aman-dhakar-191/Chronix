@@ -1,0 +1,140 @@
+package dev.noctan.chronix
+
+import java.util.Calendar
+
+/**
+ * Builds the exact command bytes the Titan Crest understands.
+ *
+ * Every layout here was read straight out of a Bluetooth HCI capture of the
+ * official Titan app doing the real thing (syncing the time, pushing a phone
+ * notification). Nothing in this file talks to the watch — these functions only
+ * assemble byte arrays. [TitanGatt] decides whether to send them, and only when
+ * [TitanGatt.COMMANDS_ENABLED] is true.
+ *
+ * ── Learning notes (read alongside the project doc) ──────────────────────────
+ * The watch speaks two shapes of packet, on two different write slots:
+ *
+ *   1. Time set  → written plain to characteristic 0x27F1. A short packet with
+ *      no checksum: an opcode, the date, the time of day, and a fixed tail.
+ *
+ *   2. Notification → written to characteristic 0x27F6, wrapped in a little
+ *      "frame" that starts with the marker bytes DA AD DA AD, carries a length
+ *      and a sequence number, and ends in a 2-byte checksum. The same frame
+ *      carries other structured records (profile, quick replies); we only build
+ *      notifications from it for v1.
+ *
+ * Confidence: the time packet and the DA-AD frame + checksum are [Certain] (the
+ * builder reproduces captured packets byte-for-byte, and the checksum round-trips
+ * against every captured frame). The precise trailing fields of a *call*-type
+ * notification are still being confirmed, which is one more reason the first real
+ * send waits for Aman's explicit go-ahead.
+ */
+object TitanCommands {
+
+    // ── Checksum ─────────────────────────────────────────────────────────────
+    /**
+     * CRC-16/CCITT-FALSE: polynomial 0x1021, starting value 0xFFFF, no bit
+     * reflection, no final XOR. This is the exact variant the watch uses; it was
+     * found by trying the common CRC-16 variants against captured frames until
+     * one matched them all.
+     */
+    fun crc16Ccitt(data: ByteArray, from: Int = 0, to: Int = data.size): Int {
+        var crc = 0xFFFF
+        for (i in from until to) {
+            crc = crc xor ((data[i].toInt() and 0xFF) shl 8)
+            repeat(8) {
+                crc = if (crc and 0x8000 != 0) ((crc shl 1) xor 0x1021) and 0xFFFF
+                      else (crc shl 1) and 0xFFFF
+            }
+        }
+        return crc and 0xFFFF
+    }
+
+    private fun u16le(v: Int) = byteArrayOf((v and 0xFF).toByte(), ((v shr 8) and 0xFF).toByte())
+    private fun u32le(v: Int) = byteArrayOf(
+        (v and 0xFF).toByte(), ((v shr 8) and 0xFF).toByte(),
+        ((v shr 16) and 0xFF).toByte(), ((v shr 24) and 0xFF).toByte(),
+    )
+
+    /** Which characteristic a built packet must be written to. */
+    enum class Slot { WRITE_27F1, WRITE_27F6 }
+
+    /** A packet ready to send: the bytes, and the slot they belong on. */
+    data class Packet(val slot: Slot, val bytes: ByteArray)
+
+    // ── 1. Time set (0x27F1) ──────────────────────────────────────────────────
+    /**
+     * Captured example (20 Dec 2026, 00:26:48):
+     *   03 01 | EA 07 | 0C | 15 | 00 1A 30 | 00 00 00 00 00 | 4A 01
+     *   opcode  year    mon  day   h  m  s     (five zero bytes)  tail
+     *
+     * The year is little-endian (0x07EA = 2026). Month and day are single bytes.
+     * Then hour, minute, second. The five zero bytes were always zero in the
+     * capture (likely weekday / timezone the app left at 0); we send them as 0 so
+     * the packet matches the app. The 4A 01 tail was identical in every capture.
+     * There is no checksum on this slot.
+     */
+    fun timeSync(cal: Calendar = Calendar.getInstance()): Packet {
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1          // Calendar months are 0-based
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val minute = cal.get(Calendar.MINUTE)
+        val second = cal.get(Calendar.SECOND)
+        val bytes = byteArrayOf(0x03, 0x01) +
+            u16le(year) +
+            byteArrayOf(month.toByte(), day.toByte(), hour.toByte(), minute.toByte(), second.toByte()) +
+            byteArrayOf(0, 0, 0, 0, 0) +
+            byteArrayOf(0x4A, 0x01)
+        return Packet(Slot.WRITE_27F1, bytes)
+    }
+
+    // ── 2. Notification (0x27F6, DA-AD frame) ──────────────────────────────────
+    private const val FRAME_TYPE_NOTIFICATION = 0xFF
+
+    /**
+     * Wrap a body in the watch's DA-AD frame.
+     *
+     *   33 | DA AD DA AD 01 | LEN | CHAN | SEQ | body | CRC
+     *
+     * LEN is a little-endian length of everything from DA AD DA AD up to (not
+     * including) the checksum — i.e. the whole frame minus the leading 33 and the
+     * 2 checksum bytes. The checksum (crc16Ccitt) is taken over that same span
+     * and appended little-endian. SEQ climbs by one per frame the app sends.
+     */
+    private fun frame(channel: Int, seq: Int, body: ByteArray): ByteArray {
+        // inner = DA AD DA AD | 01 | LEN(placeholder) | CHAN | SEQ | body
+        val head = byteArrayOf(0xDA.toByte(), 0xAD.toByte(), 0xDA.toByte(), 0xAD.toByte(), 0x01)
+        val inner = head + u16le(0) + u16le(channel) + u16le(seq) + body
+        val len = inner.size                              // LEN counts the whole inner span
+        // write the real LEN into the two bytes right after the 0x01
+        inner[5] = (len and 0xFF).toByte()
+        inner[6] = ((len shr 8) and 0xFF).toByte()
+        val crc = crc16Ccitt(inner)
+        return byteArrayOf(0x33) + inner + u16le(crc)
+    }
+
+    /**
+     * A phone notification pushed to the watch.
+     *
+     * Channel 0x0B carries app records. The body is:
+     *   00 00 | 01 01 01 | TYPE | 00 00 | <len+app> <len+title> <len+body>
+     * where each string is a little-endian 4-byte length followed by its UTF-8
+     * bytes. Captured proof: a notification from this very project ("titan-watch:
+     * Claude", with a long body) came through with exactly this shape.
+     *
+     * [app] is the sending app's label, [title] its title, [body] its text.
+     */
+    fun notification(app: String, title: String, body: String, seq: Int): Packet {
+        fun field(s: String): ByteArray {
+            val b = s.toByteArray(Charsets.UTF_8)
+            return u32le(b.size) + b
+        }
+        val payload = byteArrayOf(0x00, 0x00, 0x01, 0x01, 0x01, FRAME_TYPE_NOTIFICATION.toByte(), 0x00, 0x00) +
+            field(app) + field(title) + field(body)
+        return Packet(Slot.WRITE_27F6, frame(channel = 0x0B, seq = seq, body = payload))
+    }
+
+    /** Hex string for a packet, so the UI can show the exact bytes without sending them. */
+    fun hex(bytes: ByteArray): String = bytes.joinToString(" ") { "%02X".format(it) }
+}

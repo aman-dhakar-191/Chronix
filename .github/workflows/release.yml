@@ -30,6 +30,11 @@ jobs:
         run: |
           if grep -rnE "write(Characteristic|Descriptor)|setCharacteristicNotification|createBond" app/src; then
             echo "Write/notify/bond call found: the inspector must stay read-only"; exit 1; fi
+      - name: Refuse command sending until it is confirmed (companion)
+        if: ${{ inputs.app == 'companion' }}
+        run: |
+          if grep -rn "COMMANDS_ENABLED = true" app/src; then
+            echo "Command sending is enabled before the protocol is confirmed"; exit 1; fi
       - name: Decode keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
