@@ -2,7 +2,9 @@ package dev.noctan.chronix
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -80,6 +82,37 @@ class MainActivity : AppCompatActivity() {
             ConnectionService.start(this, device.address)
         }
         Log.observe(onLog)
+        if (hasPerms()) addKnownDevices()
+    }
+
+    /**
+     * Add the watch even when it is already connected to the phone.
+     *
+     * A watch that is connected (to the official app, or for calls) stops sending
+     * out Bluetooth advertisements, so a scan never sees it — which is why the
+     * list looked empty. So we also list: devices already connected over GATT,
+     * paired "Titan" devices, and the last watch we used. These go in first, so
+     * they sit at the top, above anything a later scan finds.
+     */
+    @SuppressLint("MissingPermission")
+    private fun addKnownDevices() {
+        val mgr = getSystemService(BluetoothManager::class.java)
+        runCatching { mgr.getConnectedDevices(BluetoothProfile.GATT) }.getOrNull()
+            ?.forEach { addDevice(it, "● connected") }
+        runCatching { bt.bondedDevices }.getOrNull()
+            ?.filter { (it.name ?: "").contains("titan", true) }
+            ?.forEach { addDevice(it, "paired") }
+        getSharedPreferences("chronix", MODE_PRIVATE).getString("address", null)?.let { addr ->
+            if (!found.containsKey(addr))
+                runCatching { bt.getRemoteDevice(addr) }.getOrNull()?.let { addDevice(it, "last used") }
+        }
+    }
+
+    /** Add one device to the list, de-duplicated by address (adapter and map stay in step). */
+    @SuppressLint("MissingPermission")
+    private fun addDevice(d: BluetoothDevice, tag: String) {
+        if (found.put(d.address, d) == null)
+            adapter.add("$tag  ${d.name ?: "(no name)"}  ${d.address}")
     }
 
     private val perms: Array<String>
@@ -104,7 +137,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun startScan() {
         found.clear(); adapter.clear()
-        Log.ring("Scanning 15s — tap your watch to connect")
+        addKnownDevices()   // connected/paired watch first — it won't show in the scan
+        Log.ring("Scanning 15s — tap your watch (or the connected one above)")
         bt.bluetoothLeScanner?.startScan(null,
             ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
         main.postDelayed({ stopScan() }, 15_000)
