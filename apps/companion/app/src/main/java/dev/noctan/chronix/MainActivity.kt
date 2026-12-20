@@ -45,12 +45,13 @@ class MainActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
         val scan = Button(this).apply { text = "Scan for watch" }
         val preview = Button(this).apply { text = "Preview command bytes" }
+        val syncTime = Button(this).apply { text = "Sync time to watch" }
         val copy = Button(this).apply { text = "Copy log" }
         val list = ListView(this)
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
         list.adapter = adapter
         logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; text = Log.snapshot() }
-        root.addView(scan); root.addView(preview); root.addView(copy)
+        root.addView(scan); root.addView(preview); root.addView(syncTime); root.addView(copy)
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1.6f))
         setContentView(root)
@@ -62,6 +63,11 @@ class MainActivity : AppCompatActivity() {
             Log.ring("time-sync → 0x27F1: ${TitanCommands.hex(t.bytes)}")
             val n = TitanCommands.notification("Chronix", "Test", "Hello from Chronix", 0x40)
             Log.ring("notification → 0x27F6: ${TitanCommands.hex(n.bytes)}")
+        }
+        syncTime.setOnClickListener {
+            // Real send, approved for time sync only. Connect to the watch first.
+            Log.ring("Sync time tapped")
+            ConnectionService.syncTime(this)
         }
         copy.setOnClickListener {
             val cm = getSystemService(android.content.ClipboardManager::class.java)

@@ -30,6 +30,12 @@ class ConnectionService : Service(), TitanGatt.Listener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(1, buildNotification("Starting…"))
+        if (intent?.action == ACTION_SYNC_TIME) {
+            val g = gatt
+            if (g == null) Log.ring("Connect to the watch first, then tap Sync time")
+            else g.sendTimeSync()
+            return START_STICKY
+        }
         address = intent?.getStringExtra(EXTRA_ADDRESS)
             ?: getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ADDRESS, null)
         address?.let {
@@ -84,11 +90,17 @@ class ConnectionService : Service(), TitanGatt.Listener {
 
     companion object {
         const val EXTRA_ADDRESS = "address"
+        const val ACTION_SYNC_TIME = "dev.noctan.chronix.SYNC_TIME"
         private const val CHANNEL = "watch"
         private const val PREFS = "chronix"
         private const val KEY_ADDRESS = "address"
         fun start(ctx: Context, address: String) {
             val i = Intent(ctx, ConnectionService::class.java).putExtra(EXTRA_ADDRESS, address)
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        }
+        /** Ask the running connection to sync the time. Tapped by the user, never automatic. */
+        fun syncTime(ctx: Context) {
+            val i = Intent(ctx, ConnectionService::class.java).setAction(ACTION_SYNC_TIME)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
     }

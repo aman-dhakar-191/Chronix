@@ -59,8 +59,11 @@ object TitanCommands {
     /** Which characteristic a built packet must be written to. */
     enum class Slot { WRITE_27F1, WRITE_27F6 }
 
-    /** A packet ready to send: the bytes, and the slot they belong on. */
-    data class Packet(val slot: Slot, val bytes: ByteArray)
+    /** What a packet is for, so each kind can be gated separately. */
+    enum class Kind { TIME_SYNC, NOTIFICATION }
+
+    /** A packet ready to send: what it is, the bytes, and the slot they belong on. */
+    data class Packet(val kind: Kind, val slot: Slot, val bytes: ByteArray)
 
     // ── 1. Time set (0x27F1) ──────────────────────────────────────────────────
     /**
@@ -86,7 +89,7 @@ object TitanCommands {
             byteArrayOf(month.toByte(), day.toByte(), hour.toByte(), minute.toByte(), second.toByte()) +
             byteArrayOf(0, 0, 0, 0, 0) +
             byteArrayOf(0x4A, 0x01)
-        return Packet(Slot.WRITE_27F1, bytes)
+        return Packet(Kind.TIME_SYNC, Slot.WRITE_27F1, bytes)
     }
 
     // ── 2. Notification (0x27F6, DA-AD frame) ──────────────────────────────────
@@ -132,7 +135,7 @@ object TitanCommands {
         }
         val payload = byteArrayOf(0x00, 0x00, 0x01, 0x01, 0x01, FRAME_TYPE_NOTIFICATION.toByte(), 0x00, 0x00) +
             field(app) + field(title) + field(body)
-        return Packet(Slot.WRITE_27F6, frame(channel = 0x0B, seq = seq, body = payload))
+        return Packet(Kind.NOTIFICATION, Slot.WRITE_27F6, frame(channel = 0x0B, seq = seq, body = payload))
     }
 
     /** Hex string for a packet, so the UI can show the exact bytes without sending them. */

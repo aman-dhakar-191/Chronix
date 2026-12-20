@@ -36,8 +36,18 @@ class TitanGatt(
     }
 
     companion object {
-        /** Flip to true only once the command protocol is confirmed from the snoop log. */
+        /**
+         * General command sending (notifications and anything not separately
+         * approved). Stays false until each command is confirmed and Aman says yes.
+         */
         const val COMMANDS_ENABLED = false
+
+        /**
+         * Time sync only. Aman approved the first real send on 2026-12-20 ("Yes,
+         * enable time sync"). Time sync just sets the clock, so it is reversible
+         * and safe. Notifications stay off (COMMANDS_ENABLED) until he approves them.
+         */
+        const val TIME_SYNC_ENABLED = true
     }
 
     private var gatt: BluetoothGatt? = null
@@ -73,7 +83,10 @@ class TitanGatt(
     }
 
     /** Set the watch clock to the phone's current time. Gated; sends only when enabled. */
-    fun sendTimeSync(): Boolean = writeCommand(TitanCommands.timeSync())
+    fun sendTimeSync(): Boolean {
+        listener.onLog("Sync time: sending the phone clock to the watch…")
+        return writeCommand(TitanCommands.timeSync())
+    }
 
     /** Push a phone notification to the watch. Gated; sends only when enabled. */
     fun sendNotification(app: String, title: String, body: String): Boolean =
@@ -85,11 +98,15 @@ class TitanGatt(
      * protocol is confirmed and Aman has said yes to the first real send.
      */
     fun writeCommand(packet: TitanCommands.Packet): Boolean {
-        if (!COMMANDS_ENABLED) {
-            listener.onLog("send blocked (COMMANDS_ENABLED=false): ${TitanCommands.hex(packet.bytes)} would go to ${packet.slot}")
+        val allowed = when (packet.kind) {
+            TitanCommands.Kind.TIME_SYNC -> TIME_SYNC_ENABLED || COMMANDS_ENABLED
+            TitanCommands.Kind.NOTIFICATION -> COMMANDS_ENABLED
+        }
+        if (!allowed) {
+            listener.onLog("send blocked (${packet.kind} not enabled): ${TitanCommands.hex(packet.bytes)} would go to ${packet.slot}")
             return false
         }
-        val g = gatt ?: return false
+        val g = gatt ?: run { listener.onLog("send failed: not connected"); return false }
         val uuid = when (packet.slot) {
             TitanCommands.Slot.WRITE_27F1 -> TitanUuids.WRITE_27F1
             TitanCommands.Slot.WRITE_27F6 -> TitanUuids.WRITE_27F6
@@ -162,6 +179,14 @@ class TitanGatt(
             logFrame(c.uuid, value)
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) = subscribeNext(g)
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            val short = c.uuid.toString().substring(4, 8).uppercase()
+            if (status == BluetoothGatt.GATT_SUCCESS)
+                listener.onLog("0x$short → write accepted by the watch")
+            else
+                listener.onLog("0x$short → write failed (status $status)")
+        }
     }
 
     private fun handleRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
