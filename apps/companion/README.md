@@ -15,10 +15,15 @@ What works now:
 - **Notifications** — a test notification, and forwarding of chosen phone
   notifications (a NotificationListenerService with an app picker, off by default).
 
+- **Watch faces** — "Upload a face" picks a `.watch` file and sends it (start,
+  data blocks, then a byte-sum and MD5 the watch checks). The transfer is decoded
+  and the bytes verified, but it is gated off (`FACE_UPLOAD_ENABLED`) until Aman
+  says yes to the first real upload.
+
 Each kind of send is gated in `TitanGatt` (`TIME_SYNC_ENABLED`,
-`NOTIFICATIONS_ENABLED`) and only turned on once its bytes are confirmed and
-Aman has approved it. Face upload still needs its command bytes, decoded from a
-Bluetooth log of a face install. Firmware (the Realtek DFU service, 0xFFD0) is
+`NOTIFICATIONS_ENABLED`, `FACE_UPLOAD_ENABLED`) and only turned on once its bytes
+are confirmed and Aman has approved it. Building a face from scratch (the inner
+image format) is still to come. Firmware (the Realtek DFU service, 0xFFD0) is
 never touched.
 
 ## Build / release

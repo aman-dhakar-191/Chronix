@@ -42,6 +42,13 @@ class TitanGatt(
          */
         const val TIME_SYNC_ENABLED = true
         const val NOTIFICATIONS_ENABLED = true
+
+        /**
+         * Watch-face upload. Decoded and the bytes verified, but writing a face
+         * changes what is on the watch, so this stays false until Aman says yes to
+         * the first real upload. The "Upload a face" button refuses while it is off.
+         */
+        const val FACE_UPLOAD_ENABLED = false
     }
 
     private var gatt: BluetoothGatt? = null
@@ -63,6 +70,10 @@ class TitanGatt(
     private var observe = false
     /** Notification frames carry a sequence number that climbs by one each time. */
     private var seq = 0x40
+    /** Negotiated ATT MTU; drives the face-upload block size. Starts at the BLE default. */
+    private var mtu = 23
+    private val faceQueue = ArrayDeque<TitanCommands.Packet>()
+    private var uploading = false
 
     /**
      * Build the time-sync and a sample notification packet and LOG their exact
@@ -91,15 +102,22 @@ class TitanGatt(
      * kind of send that is not switched on (TIME_SYNC_ENABLED / NOTIFICATIONS_ENABLED),
      * so only the commands Aman has approved can reach the watch.
      */
+    private fun allowed(kind: TitanCommands.Kind): Boolean = when (kind) {
+        TitanCommands.Kind.TIME_SYNC -> TIME_SYNC_ENABLED
+        TitanCommands.Kind.NOTIFICATION -> NOTIFICATIONS_ENABLED
+        TitanCommands.Kind.FACE -> FACE_UPLOAD_ENABLED
+    }
+
     fun writeCommand(packet: TitanCommands.Packet): Boolean {
-        val allowed = when (packet.kind) {
-            TitanCommands.Kind.TIME_SYNC -> TIME_SYNC_ENABLED
-            TitanCommands.Kind.NOTIFICATION -> NOTIFICATIONS_ENABLED
-        }
-        if (!allowed) {
+        if (!allowed(packet.kind)) {
             listener.onLog("send blocked (${packet.kind} not enabled): ${TitanCommands.hex(packet.bytes)} would go to ${packet.slot}")
             return false
         }
+        return rawWrite(packet)
+    }
+
+    /** The actual GATT write, no gate. Used by writeCommand and the face pump. */
+    private fun rawWrite(packet: TitanCommands.Packet): Boolean {
         val g = gatt ?: run { listener.onLog("send failed: not connected"); return false }
         val uuid = when (packet.slot) {
             TitanCommands.Slot.WRITE_27F1 -> TitanUuids.WRITE_27F1
@@ -120,11 +138,47 @@ class TitanGatt(
         }
     }
 
+    /**
+     * Upload a watch-face file (a .watch package). Gated: refuses until
+     * [FACE_UPLOAD_ENABLED] and Aman's yes. It splits the file into MTU-sized
+     * blocks and sends start → begin → blocks → end, one write at a time (each
+     * block waits for the watch's write confirmation, which paces the transfer).
+     */
+    fun startFaceUpload(file: ByteArray): Boolean {
+        if (!FACE_UPLOAD_ENABLED) {
+            listener.onLog("face upload not enabled yet (${file.size} bytes withheld)"); return false
+        }
+        if (gatt == null) { listener.onLog("Connect to the watch first, then upload a face"); return false }
+        if (uploading) { listener.onLog("A face upload is already running"); return false }
+        val chunk = (mtu - 6).coerceIn(20, 241)     // 3 bytes ATT header + 3 bytes d1 header
+        faceQueue.clear()
+        faceQueue += TitanCommands.faceStart(file.size)
+        faceQueue += TitanCommands.faceBegin()
+        var off = 0
+        while (off < file.size) {
+            val end = minOf(off + chunk, file.size)
+            faceQueue += TitanCommands.faceData(file.copyOfRange(off, end)); off = end
+        }
+        faceQueue += TitanCommands.faceEnd(file)
+        uploading = true
+        listener.onLog("Face upload: ${file.size} bytes in ${faceQueue.size - 3} blocks…")
+        pumpFace()
+        return true
+    }
+
+    private fun pumpFace() {
+        val next = faceQueue.removeFirstOrNull()
+        if (next == null) { uploading = false; listener.onLog("Face upload: all packets sent to the watch"); return }
+        if (!rawWrite(next)) { uploading = false; faceQueue.clear(); listener.onLog("Face upload failed to write") }
+    }
+
     private val cb = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
-                    listener.onState("Connected"); g.discoverServices()
+                    listener.onState("Connected")
+                    g.requestMtu(247)   // bigger writes for face upload; discovery runs regardless
+                    g.discoverServices()
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
                     listener.onState("Disconnected (status $status)"); g.close()
@@ -174,7 +228,16 @@ class TitanGatt(
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) = subscribeNext(g)
 
+        override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS) mtu = newMtu
+        }
+
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            if (uploading) {                       // face upload: pump the next block, or stop on error
+                if (status == BluetoothGatt.GATT_SUCCESS) pumpFace()
+                else { uploading = false; faceQueue.clear(); listener.onLog("Face upload stopped (write failed, status $status)") }
+                return
+            }
             val short = c.uuid.toString().substring(4, 8).uppercase()
             if (status == BluetoothGatt.GATT_SUCCESS)
                 listener.onLog("0x$short → write accepted by the watch")

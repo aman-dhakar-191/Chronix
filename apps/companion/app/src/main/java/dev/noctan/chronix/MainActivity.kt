@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 
@@ -41,6 +42,16 @@ class MainActivity : AppCompatActivity() {
 
     private val bt by lazy { getSystemService(BluetoothManager::class.java).adapter }
 
+    private val pickFace = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            Log.ring("Face file picked — sending to the watch")
+            ConnectionService.uploadFace(this, uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val pad = (16 * resources.displayMetrics.density).toInt()
@@ -50,13 +61,14 @@ class MainActivity : AppCompatActivity() {
         val syncTime = Button(this).apply { text = "Sync time to watch" }
         val testNotif = Button(this).apply { text = "Send test notification" }
         val notifSettings = Button(this).apply { text = "Notification forwarding…" }
+        val uploadFace = Button(this).apply { text = "Upload a face…" }
         val copy = Button(this).apply { text = "Copy log" }
         val list = ListView(this)
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
         list.adapter = adapter
         logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; text = Log.snapshot() }
         root.addView(scan); root.addView(preview); root.addView(syncTime)
-        root.addView(testNotif); root.addView(notifSettings); root.addView(copy)
+        root.addView(testNotif); root.addView(notifSettings); root.addView(uploadFace); root.addView(copy)
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1.6f))
         setContentView(root)
@@ -80,6 +92,11 @@ class MainActivity : AppCompatActivity() {
         }
         notifSettings.setOnClickListener {
             startActivity(android.content.Intent(this, NotificationSettingsActivity::class.java))
+        }
+        uploadFace.setOnClickListener {
+            // Pick a .watch face file; upload itself is gated off until enabled.
+            runCatching { pickFace.launch(arrayOf("*/*")) }
+                .onFailure { Log.ring("No file picker available") }
         }
         copy.setOnClickListener {
             val cm = getSystemService(android.content.ClipboardManager::class.java)

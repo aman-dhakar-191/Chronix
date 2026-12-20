@@ -60,7 +60,7 @@ object TitanCommands {
     enum class Slot { WRITE_27F1, WRITE_27F6 }
 
     /** What a packet is for, so each kind can be gated separately. */
-    enum class Kind { TIME_SYNC, NOTIFICATION }
+    enum class Kind { TIME_SYNC, NOTIFICATION, FACE }
 
     /** A packet ready to send: what it is, the bytes, and the slot they belong on. */
     data class Packet(val kind: Kind, val slot: Slot, val bytes: ByteArray)
@@ -139,6 +139,39 @@ object TitanCommands {
         val fields = field(heading) + sep + field(heading) + sep + field(body)
         val payload = byteArrayOf(0x00, 0x00, 0x01, 0x01, 0x01, FRAME_TYPE_NOTIFICATION.toByte(), 0x00, 0x00) + fields
         return Packet(Kind.NOTIFICATION, Slot.WRITE_27F6, frame(channel = 0x0B, seq = seq, body = payload))
+    }
+
+    // ── 3. Watch-face upload (0x27F6, "d1" sequence) ───────────────────────────
+    // A face is one file sent as: start (name + size), begin, many data blocks,
+    // then end (a byte-sum and the MD5). Decoded from a capture of the official
+    // app installing a face; the end packet's two checks were verified against the
+    // captured file. The target name is always "cfg_res.watch" (the custom-face
+    // slot). The 0x13 after d1 01 and the 0x0a after d1 05 were constant in the
+    // capture, so they are sent verbatim.
+    private const val FACE_SLOT_NAME = "cfg_res.watch"
+
+    /** First packet: names the file and its total size. */
+    fun faceStart(fileSize: Int): Packet {
+        val bytes = byteArrayOf(0xD1.toByte(), 0x01, 0x13) + u32le(fileSize) + byteArrayOf(0x00) +
+            FACE_SLOT_NAME.toByteArray(Charsets.US_ASCII)
+        return Packet(Kind.FACE, Slot.WRITE_27F6, bytes)
+    }
+
+    /** Second packet: begin the data stream. */
+    fun faceBegin(): Packet = Packet(Kind.FACE, Slot.WRITE_27F6, byteArrayOf(0xD1.toByte(), 0x05, 0x0A))
+
+    /** A block of file bytes (chunk sized to the connection's MTU by the caller). */
+    fun faceData(chunk: ByteArray): Packet =
+        Packet(Kind.FACE, Slot.WRITE_27F6, byteArrayOf(0xD1.toByte(), 0x02, 0x00) + chunk)
+
+    /** Last packet: a little-endian sum of every file byte, then the MD5 as text. */
+    fun faceEnd(file: ByteArray): Packet {
+        var sum = 0
+        for (b in file) sum += (b.toInt() and 0xFF)
+        val md5 = java.security.MessageDigest.getInstance("MD5").digest(file)
+            .joinToString("") { "%02x".format(it) }
+        val bytes = byteArrayOf(0xD1.toByte(), 0x03) + u32le(sum) + md5.toByteArray(Charsets.US_ASCII)
+        return Packet(Kind.FACE, Slot.WRITE_27F6, bytes)
     }
 
     /** Hex string for a packet, so the UI can show the exact bytes without sending them. */

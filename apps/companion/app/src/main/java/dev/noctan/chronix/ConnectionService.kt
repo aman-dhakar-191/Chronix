@@ -49,6 +49,17 @@ class ConnectionService : Service(), TitanGatt.Listener {
                         intent.getStringExtra(EXTRA_HEADING) ?: "",
                         intent.getStringExtra(EXTRA_BODY) ?: "",
                     )   // dropped silently if not connected
+                ACTION_UPLOAD_FACE -> {
+                    if (g == null) Log.ring("Connect to the watch first, then upload a face")
+                    else {
+                        val uri = intent.getStringExtra(EXTRA_URI)?.let { android.net.Uri.parse(it) }
+                        val bytes = uri?.let {
+                            runCatching { contentResolver.openInputStream(it)?.use { s -> s.readBytes() } }.getOrNull()
+                        }
+                        if (bytes == null) Log.ring("Face upload: couldn't read the file")
+                        else g.startFaceUpload(bytes)
+                    }
+                }
                 else -> return@let
             }
             if (g == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
@@ -112,8 +123,10 @@ class ConnectionService : Service(), TitanGatt.Listener {
         const val ACTION_SYNC_TIME = "dev.noctan.chronix.SYNC_TIME"
         const val ACTION_SEND_TEST_NOTIFICATION = "dev.noctan.chronix.TEST_NOTIFICATION"
         const val ACTION_FORWARD_NOTIFICATION = "dev.noctan.chronix.FORWARD_NOTIFICATION"
+        const val ACTION_UPLOAD_FACE = "dev.noctan.chronix.UPLOAD_FACE"
         const val EXTRA_HEADING = "heading"
         const val EXTRA_BODY = "body"
+        const val EXTRA_URI = "uri"
         private const val CHANNEL = "watch"
         private const val PREFS = "chronix"
         private const val KEY_ADDRESS = "address"
@@ -133,5 +146,9 @@ class ConnectionService : Service(), TitanGatt.Listener {
         fun forwardNotification(ctx: Context, heading: String, body: String) =
             send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_FORWARD_NOTIFICATION)
                 .putExtra(EXTRA_HEADING, heading).putExtra(EXTRA_BODY, body))
+        /** Upload a watch-face file the user picked. Gated; does nothing until enabled. */
+        fun uploadFace(ctx: Context, uri: android.net.Uri) =
+            send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_UPLOAD_FACE)
+                .putExtra(EXTRA_URI, uri.toString()))
     }
 }
