@@ -20,3 +20,7 @@ It can run while Titan Smart World is connected; Android shares the link.
 ## Build
 No Android SDK here, so it is untested. Push to GitHub and the `build`
 workflow produces a debug APK artifact, or open the folder in Android Studio.
+
+## Release
+Tag `inspector-vX.Y.Z` to build a signed release APK (needs the repo's
+KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD secrets).
