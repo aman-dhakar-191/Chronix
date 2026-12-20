@@ -44,11 +44,12 @@ class TitanGatt(
         const val NOTIFICATIONS_ENABLED = true
 
         /**
-         * Watch-face upload. Decoded and the bytes verified, but writing a face
-         * changes what is on the watch, so this stays false until Aman says yes to
-         * the first real upload. The "Upload a face" button refuses while it is off.
+         * Watch-face upload. Approved by Aman on 2026-12-20 ("Yes, switch it on").
+         * Even on, it only runs when the user taps "Upload a face" and picks a .watch
+         * file — nothing uploads automatically. A face is replaceable, so a bad one
+         * can be undone by picking a preset again in the Titan app.
          */
-        const val FACE_UPLOAD_ENABLED = false
+        const val FACE_UPLOAD_ENABLED = true
     }
 
     private var gatt: BluetoothGatt? = null
