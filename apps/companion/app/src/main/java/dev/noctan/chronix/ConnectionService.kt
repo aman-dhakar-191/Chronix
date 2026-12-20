@@ -90,6 +90,20 @@ class ConnectionService : Service(), TitanGatt.Listener {
     override fun onLog(line: String) { Log.ring(line) }
     override fun onDeviceInfo(key: String, value: String) { Log.ring("$key: $value") }
 
+    override fun onFaceProgress(percent: Int, done: Boolean) {
+        FaceProgress.set(if (done) -1 else percent)
+        val nm = getSystemService(NotificationManager::class.java)
+        if (done) { nm.cancel(2); return }
+        if (Build.VERSION.SDK_INT >= 26)
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Watch connection", NotificationManager.IMPORTANCE_LOW))
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else
+            @Suppress("DEPRECATION") Notification.Builder(this)
+        nm.notify(2, b.setContentTitle("Uploading watch face")
+            .setContentText("$percent%")
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setProgress(100, percent, false).setOngoing(true).build())
+    }
+
     private fun scheduleReconnect() {
         val addr = address ?: return
         val delay = minOf(30_000L, 2_000L * (1 shl minOf(retries, 4)))

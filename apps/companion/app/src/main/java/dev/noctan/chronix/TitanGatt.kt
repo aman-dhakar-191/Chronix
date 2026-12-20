@@ -29,6 +29,8 @@ class TitanGatt(
         fun onState(state: String)
         fun onLog(line: String)
         fun onDeviceInfo(key: String, value: String)
+        /** Face-upload progress, 0..100; done=true on finish (success or failure). */
+        fun onFaceProgress(percent: Int, done: Boolean) {}
     }
 
     companion object {
@@ -75,6 +77,8 @@ class TitanGatt(
     private var mtu = 23
     private val faceQueue = ArrayDeque<TitanCommands.Packet>()
     private var uploading = false
+    private var faceDataTotal = 0
+    private var faceDataSent = 0
 
     /**
      * Build the time-sync and a sample notification packet and LOG their exact
@@ -153,6 +157,9 @@ class TitanGatt(
         if (uploading) { listener.onLog("A face upload is already running"); return false }
         val chunk = (mtu - 6).coerceIn(20, 241)     // 3 bytes ATT header + 3 bytes d1 header
         faceQueue.clear()
+        // Install control (0x27F1), then the file (0x27F6), then apply (0x27F1).
+        faceQueue += TitanCommands.faceInstallPrepare()
+        faceQueue += TitanCommands.faceInstallBegin(file.size)
         faceQueue += TitanCommands.faceStart(file.size)
         faceQueue += TitanCommands.faceBegin()
         var off = 0
@@ -161,17 +168,38 @@ class TitanGatt(
             faceQueue += TitanCommands.faceData(file.copyOfRange(off, end)); off = end
         }
         faceQueue += TitanCommands.faceEnd(file)
+        faceQueue += TitanCommands.faceInstallApply(file.size)
+        faceDataTotal = faceQueue.count { it.bytes.size >= 2 && it.bytes[0] == 0xD1.toByte() && it.bytes[1] == 0x02.toByte() }
+        faceDataSent = 0
         uploading = true
-        listener.onLog("Face upload: ${file.size} bytes in ${faceQueue.size - 3} blocks…")
+        listener.onLog("Face upload: ${file.size} bytes in $faceDataTotal blocks…")
+        listener.onFaceProgress(0, false)
         pumpFace()
         return true
     }
 
     private fun pumpFace() {
         val next = faceQueue.removeFirstOrNull()
-        if (next == null) { uploading = false; listener.onLog("Face upload: all packets sent to the watch"); return }
-        if (!rawWrite(next)) { uploading = false; faceQueue.clear(); listener.onLog("Face upload failed to write") }
+        if (next == null) {
+            uploading = false
+            listener.onFaceProgress(100, true)
+            listener.onLog("Face upload: sent and applied")
+            return
+        }
+        if (!rawWrite(next)) {
+            uploading = false; faceQueue.clear()
+            listener.onFaceProgress(faceProgressPercent(), true)
+            listener.onLog("Face upload failed to write")
+            return
+        }
+        if (next.bytes.size >= 2 && next.bytes[0] == 0xD1.toByte() && next.bytes[1] == 0x02.toByte()) {
+            faceDataSent++
+            listener.onFaceProgress(faceProgressPercent(), false)
+        }
     }
+
+    private fun faceProgressPercent(): Int =
+        if (faceDataTotal == 0) 0 else (faceDataSent * 100 / faceDataTotal).coerceIn(0, 100)
 
     private val cb = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {

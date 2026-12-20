@@ -164,6 +164,23 @@ object TitanCommands {
     fun faceData(chunk: ByteArray): Packet =
         Packet(Kind.FACE, Slot.WRITE_27F6, byteArrayOf(0xD1.toByte(), 0x02, 0x00) + chunk)
 
+    // The install is bracketed by control packets on the small slot (0x27F1):
+    //   03 e4 02 ...            prepare
+    //   03 e4 01 ... + size     begin  (puts the watch in install mode / shows its screen)
+    //   <d1 file transfer>
+    //   03 e4 03 ... + size     apply  (switches the watch to the new face)
+    // Decoded from the official app's capture; without the apply the file lands
+    // but the watch keeps the old face.
+    private fun installCtl(phase: Int, size: Int?): Packet {
+        val head = byteArrayOf(0x03, 0xE4.toByte(), phase.toByte(), 0x01, 0x00, 0x00, 0x00)
+        val tail = if (size == null) ByteArray(0)
+                   else byteArrayOf(0x01) + u32le(size) + byteArrayOf(0, 0, 0, 0, 0, 0)
+        return Packet(Kind.FACE, Slot.WRITE_27F1, head + tail)
+    }
+    fun faceInstallPrepare(): Packet = installCtl(0x02, null)
+    fun faceInstallBegin(size: Int): Packet = installCtl(0x01, size)
+    fun faceInstallApply(size: Int): Packet = installCtl(0x03, size)
+
     /** Last packet: a little-endian sum of every file byte, then the MD5 as text. */
     fun faceEnd(file: ByteArray): Packet {
         var sum = 0
