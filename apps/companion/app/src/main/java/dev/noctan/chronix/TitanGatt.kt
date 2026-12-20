@@ -15,14 +15,10 @@ import java.util.UUID
 /**
  * Connection and observation for the Titan Crest.
  *
- * What it does now: connect, discover services, read the standard device-info
- * strings, and (optionally) subscribe to the TouchGUI notify characteristics so
- * the watch's own frames can be logged. That is all read/observe.
- *
- * What it does NOT do yet: send any command bytes to the watch. The command
- * format is still being decoded from a Bluetooth capture of the official app.
- * sendCommand() stays disabled behind COMMANDS_ENABLED until then, so this app
- * never writes a command to a real watch by accident.
+ * What it does: connect, discover services, read the standard device-info
+ * strings, subscribe to the TouchGUI notify characteristics to log the watch's
+ * own frames, and send the commands Aman has approved — time sync and
+ * notifications — through writeCommand(), which gates each kind of send.
  */
 @SuppressLint("MissingPermission")
 class TitanGatt(
@@ -37,17 +33,15 @@ class TitanGatt(
 
     companion object {
         /**
-         * General command sending (notifications and anything not separately
-         * approved). Stays false until each command is confirmed and Aman says yes.
-         */
-        const val COMMANDS_ENABLED = false
-
-        /**
-         * Time sync only. Aman approved the first real send on 2026-12-20 ("Yes,
-         * enable time sync"). Time sync just sets the clock, so it is reversible
-         * and safe. Notifications stay off (COMMANDS_ENABLED) until he approves them.
+         * Each kind of send is turned on only once its bytes are confirmed and Aman
+         * has said yes to it. Time sync: approved 2026-12-20, verified on the watch.
+         * Notifications: approved 2026-12-20. Even with sending on, a phone
+         * notification only reaches the watch when the user switches forwarding on
+         * and picks the apps (see NotificationSettingsActivity) — so nothing is
+         * forwarded by default.
          */
         const val TIME_SYNC_ENABLED = true
+        const val NOTIFICATIONS_ENABLED = true
     }
 
     private var gatt: BluetoothGatt? = null
@@ -93,14 +87,14 @@ class TitanGatt(
         writeCommand(TitanCommands.notification(app, title, body, seq++))
 
     /**
-     * The one place that actually writes a command to the watch. It refuses while
-     * [COMMANDS_ENABLED] is false, so no command can reach the watch before the
-     * protocol is confirmed and Aman has said yes to the first real send.
+     * The one place that actually writes a command to the watch. It refuses any
+     * kind of send that is not switched on (TIME_SYNC_ENABLED / NOTIFICATIONS_ENABLED),
+     * so only the commands Aman has approved can reach the watch.
      */
     fun writeCommand(packet: TitanCommands.Packet): Boolean {
         val allowed = when (packet.kind) {
-            TitanCommands.Kind.TIME_SYNC -> TIME_SYNC_ENABLED || COMMANDS_ENABLED
-            TitanCommands.Kind.NOTIFICATION -> COMMANDS_ENABLED
+            TitanCommands.Kind.TIME_SYNC -> TIME_SYNC_ENABLED
+            TitanCommands.Kind.NOTIFICATION -> NOTIFICATIONS_ENABLED
         }
         if (!allowed) {
             listener.onLog("send blocked (${packet.kind} not enabled): ${TitanCommands.hex(packet.bytes)} would go to ${packet.slot}")

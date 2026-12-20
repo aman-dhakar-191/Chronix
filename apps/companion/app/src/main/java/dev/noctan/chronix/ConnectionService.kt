@@ -25,16 +25,35 @@ class ConnectionService : Service(), TitanGatt.Listener {
     private var gatt: TitanGatt? = null
     private var address: String? = null
     private var retries = 0
+    private var lastText = "Chronix"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(1, buildNotification("Starting…"))
-        if (intent?.action == ACTION_SYNC_TIME) {
+        // Keep the foreground notification on the current status, not "Starting…",
+        // so an action intent (e.g. forwarding) doesn't reset the visible text.
+        startForeground(1, buildNotification(if (intent?.action != null) lastText else "Starting…"))
+        intent?.action?.let { action ->
+            // Action intents act on the live connection. If there is none (this was
+            // started fresh just for the action), stop so we don't leave a foreground
+            // service with nothing connected.
             val g = gatt
-            if (g == null) Log.ring("Connect to the watch first, then tap Sync time")
-            else g.sendTimeSync()
-            return START_STICKY
+            when (action) {
+                ACTION_SYNC_TIME ->
+                    if (g != null) g.sendTimeSync() else Log.ring("Connect to the watch first, then tap Sync time")
+                ACTION_SEND_TEST_NOTIFICATION ->
+                    if (g != null) g.sendNotification("Chronix", "Test", "Hello from Chronix")
+                    else Log.ring("Connect to the watch first, then send a test notification")
+                ACTION_FORWARD_NOTIFICATION ->
+                    g?.sendNotification(
+                        intent.getStringExtra(EXTRA_APP) ?: "",
+                        intent.getStringExtra(EXTRA_TITLE) ?: "",
+                        intent.getStringExtra(EXTRA_TEXT) ?: "",
+                    )   // dropped silently if not connected
+                else -> return@let
+            }
+            if (g == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+            return START_NOT_STICKY
         }
         address = intent?.getStringExtra(EXTRA_ADDRESS)
             ?: getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ADDRESS, null)
@@ -70,6 +89,7 @@ class ConnectionService : Service(), TitanGatt.Listener {
     }
 
     private fun update(text: String) {
+        lastText = text
         getSystemService(NotificationManager::class.java)
             .notify(1, buildNotification(text))
         Log.ring("· $text")
@@ -91,17 +111,29 @@ class ConnectionService : Service(), TitanGatt.Listener {
     companion object {
         const val EXTRA_ADDRESS = "address"
         const val ACTION_SYNC_TIME = "dev.noctan.chronix.SYNC_TIME"
+        const val ACTION_SEND_TEST_NOTIFICATION = "dev.noctan.chronix.TEST_NOTIFICATION"
+        const val ACTION_FORWARD_NOTIFICATION = "dev.noctan.chronix.FORWARD_NOTIFICATION"
+        const val EXTRA_APP = "app"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_TEXT = "text"
         private const val CHANNEL = "watch"
         private const val PREFS = "chronix"
         private const val KEY_ADDRESS = "address"
-        fun start(ctx: Context, address: String) {
-            val i = Intent(ctx, ConnectionService::class.java).putExtra(EXTRA_ADDRESS, address)
+
+        private fun send(ctx: Context, i: Intent) {
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
-        /** Ask the running connection to sync the time. Tapped by the user, never automatic. */
-        fun syncTime(ctx: Context) {
-            val i = Intent(ctx, ConnectionService::class.java).setAction(ACTION_SYNC_TIME)
-            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
-        }
+        fun start(ctx: Context, address: String) =
+            send(ctx, Intent(ctx, ConnectionService::class.java).putExtra(EXTRA_ADDRESS, address))
+        /** Sync the time. Tapped by the user, never automatic. */
+        fun syncTime(ctx: Context) =
+            send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_SYNC_TIME))
+        /** Send the decoded test notification. Tapped by the user. */
+        fun sendTestNotification(ctx: Context) =
+            send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_SEND_TEST_NOTIFICATION))
+        /** Forward a phone notification the user chose to mirror to the watch. */
+        fun forwardNotification(ctx: Context, app: String, title: String, text: String) =
+            send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_FORWARD_NOTIFICATION)
+                .putExtra(EXTRA_APP, app).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_TEXT, text))
     }
 }

@@ -17,10 +17,6 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.11.1" }
-      - name: Guard — no command writes to the watch until the protocol is confirmed
-        run: |
-          if grep -rn "COMMANDS_ENABLED = true" app/src; then
-            echo "Command sending is enabled before the protocol is confirmed"; exit 1; fi
       - run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with: { name: companion-debug, path: apps/companion/app/build/outputs/apk/debug/*.apk }

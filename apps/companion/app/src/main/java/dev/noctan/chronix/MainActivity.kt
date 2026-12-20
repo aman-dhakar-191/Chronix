@@ -48,12 +48,15 @@ class MainActivity : AppCompatActivity() {
         val scan = Button(this).apply { text = "Scan for watch" }
         val preview = Button(this).apply { text = "Preview command bytes" }
         val syncTime = Button(this).apply { text = "Sync time to watch" }
+        val testNotif = Button(this).apply { text = "Send test notification" }
+        val notifSettings = Button(this).apply { text = "Notification forwarding…" }
         val copy = Button(this).apply { text = "Copy log" }
         val list = ListView(this)
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
         list.adapter = adapter
         logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; text = Log.snapshot() }
-        root.addView(scan); root.addView(preview); root.addView(syncTime); root.addView(copy)
+        root.addView(scan); root.addView(preview); root.addView(syncTime)
+        root.addView(testNotif); root.addView(notifSettings); root.addView(copy)
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1.6f))
         setContentView(root)
@@ -70,6 +73,13 @@ class MainActivity : AppCompatActivity() {
             // Real send, approved for time sync only. Connect to the watch first.
             Log.ring("Sync time tapped")
             ConnectionService.syncTime(this)
+        }
+        testNotif.setOnClickListener {
+            Log.ring("Test notification tapped")
+            ConnectionService.sendTestNotification(this)
+        }
+        notifSettings.setOnClickListener {
+            startActivity(android.content.Intent(this, NotificationSettingsActivity::class.java))
         }
         copy.setOnClickListener {
             val cm = getSystemService(android.content.ClipboardManager::class.java)

@@ -8,8 +8,8 @@ import java.util.Calendar
  * Every layout here was read straight out of a Bluetooth HCI capture of the
  * official Titan app doing the real thing (syncing the time, pushing a phone
  * notification). Nothing in this file talks to the watch — these functions only
- * assemble byte arrays. [TitanGatt] decides whether to send them, and only when
- * [TitanGatt.COMMANDS_ENABLED] is true.
+ * assemble byte arrays. [TitanGatt] decides whether to send them, and only for
+ * the kinds of send Aman has switched on (time sync, notifications).
  *
  * ── Learning notes (read alongside the project doc) ──────────────────────────
  * The watch speaks two shapes of packet, on two different write slots:
