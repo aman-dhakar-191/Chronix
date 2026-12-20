@@ -18,15 +18,23 @@ class ChronixNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return                                   // never forward our own
-        // Skip ongoing/foreground notifications (music, downloads, our own service bar).
-        if (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT != 0) return
+        val n = sbn.notification
+        // Only forward real, new alerts. Skip the kinds that update constantly or
+        // aren't a message, so the watch isn't spammed:
+        //  - ongoing/foreground (music, a download in progress, our own service bar)
+        //  - anything with a progress bar (downloads, uploads, syncs)
+        //  - group-summary rows (the "3 new messages" umbrella over real ones)
+        if (n.flags and Notification.FLAG_ONGOING_EVENT != 0) return
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        val extras = n.extras
+        if (extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) != 0 ||
+            extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)) return
 
         // Remember who posts, so the picker can list recent apps first.
         NotificationPrefs.noteRecent(this, pkg)
 
         if (!NotificationPrefs.shouldForward(this, pkg)) return
 
-        val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().take(200)
         if (title.isBlank() && text.isBlank()) return
