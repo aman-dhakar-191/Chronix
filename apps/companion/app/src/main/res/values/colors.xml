@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="chronix_bg">#FF000000</color>        <!-- pure black for AMOLED -->
+    <color name="chronix_surface">#FF121316</color>
+    <color name="chronix_accent">#FF5BD1C9</color>     <!-- teal -->
+    <color name="chronix_on_accent">#FF00201E</color>
+    <color name="chronix_text">#FFE6E6E9</color>
+    <color name="chronix_muted">#FF9A9AA2</color>
+    <color name="chronix_positive">#FF6BD08A</color>
+    <color name="chronix_negative">#FFE0808A</color>
+</resources>

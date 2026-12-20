@@ -46,7 +46,10 @@ class ChronixNotificationListener : NotificationListenerService() {
             title.takeIf { it.isNotBlank() && it != app },
         ).joinToString(" · ").ifBlank { app }
 
-        ConnectionService.forwardNotification(this, heading, text)
+        // The watch shows a built-in icon per app-type; pick the closest known
+        // one (falls back to "Other APP" for an app the watch doesn't have).
+        val type = WatchAppTypes.typeFor(pkg)
+        ConnectionService.forwardNotification(this, heading, text, type)
     }
 
     private fun appLabel(pkg: String): String = runCatching {

@@ -19,7 +19,7 @@
     </queries>
     <application
         android:label="@string/app_name"
-        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+        android:theme="@style/Theme.Chronix">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -31,6 +31,7 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <activity android:name=".NotificationSettingsActivity" android:exported="false" />
+        <activity android:name=".AdvancedActivity" android:exported="false" />
         <!-- Agent Bridge: agent apps bind this to use Chronix's watch tools. -->
         <service android:name=".ChronixAgentService" android:exported="true">
             <intent-filter>

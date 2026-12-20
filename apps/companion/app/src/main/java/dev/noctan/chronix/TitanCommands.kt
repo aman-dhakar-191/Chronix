@@ -93,7 +93,17 @@ object TitanCommands {
     }
 
     // ── 2. Notification (0x27F6, DA-AD frame) ──────────────────────────────────
-    private const val FRAME_TYPE_NOTIFICATION = 0xFF
+    /**
+     * App-type byte (frame offset 17). The watch shows a built-in icon per type.
+     * The official app sends a different value per source app; the full list lives
+     * in the Titan app and isn't decoded yet. What the captures proved:
+     *   0x08  SMS / Messages  (captured: an SMS "Aman dhaker / Hi")
+     *   0xFF  Other APP       (captured: an app the Titan app didn't recognise)
+     * Unknown apps fall back to 0xFF, exactly as the official app does. See
+     * [WatchAppTypes] for the package→type lookup.
+     */
+    const val TYPE_OTHER = 0xFF
+    const val TYPE_SMS = 0x08
 
     /**
      * Wrap a body in the watch's DA-AD frame.
@@ -128,16 +138,20 @@ object TitanCommands {
      * app sends the heading twice, then the body. Getting the separators wrong is
      * what made an earlier build show only the first word.
      *
+     * `type` is the app-type byte (see [TYPE_OTHER]/[TYPE_SMS]); it picks the icon
+     * the watch shows. It defaults to "Other APP" so an unmapped app still gets
+     * through, which is how the official app behaves for apps it doesn't know.
+     *
      * Verified: this builder reproduces captured notification frames byte-for-byte.
      */
-    fun notification(heading: String, body: String, seq: Int): Packet {
+    fun notification(heading: String, body: String, seq: Int, type: Int = TYPE_OTHER): Packet {
         fun field(s: String): ByteArray {
             val b = s.toByteArray(Charsets.UTF_8)
             return u32le(b.size) + b
         }
         val sep = byteArrayOf(0x00)
         val fields = field(heading) + sep + field(heading) + sep + field(body)
-        val payload = byteArrayOf(0x00, 0x00, 0x01, 0x01, 0x01, FRAME_TYPE_NOTIFICATION.toByte(), 0x00, 0x00) + fields
+        val payload = byteArrayOf(0x00, 0x00, 0x01, 0x01, 0x01, type.toByte(), 0x00, 0x00) + fields
         return Packet(Kind.NOTIFICATION, Slot.WRITE_27F6, frame(channel = 0x0B, seq = seq, body = payload))
     }
 

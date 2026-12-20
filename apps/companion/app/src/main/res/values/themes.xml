@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AMOLED-friendly pure-black Material 3 dark theme. The watch is a dark
+         AMOLED panel, so the companion matches it: black surfaces, one teal accent. -->
+    <style name="Theme.Chronix" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/chronix_bg</item>
+        <item name="android:statusBarColor">@color/chronix_bg</item>
+        <item name="android:navigationBarColor">@color/chronix_bg</item>
+        <item name="colorPrimary">@color/chronix_accent</item>
+        <item name="colorOnPrimary">@color/chronix_on_accent</item>
+        <item name="colorSurface">@color/chronix_surface</item>
+        <item name="colorOnSurface">@color/chronix_text</item>
+        <item name="android:colorBackground">@color/chronix_bg</item>
+    </style>
+</resources>

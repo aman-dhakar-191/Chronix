@@ -48,6 +48,7 @@ class ConnectionService : Service(), TitanGatt.Listener {
                     g?.sendNotification(
                         intent.getStringExtra(EXTRA_HEADING) ?: "",
                         intent.getStringExtra(EXTRA_BODY) ?: "",
+                        intent.getIntExtra(EXTRA_TYPE, TitanCommands.TYPE_OTHER),
                     )   // dropped silently if not connected
                 ACTION_UPLOAD_FACE -> {
                     if (g == null) Log.ring("Connect to the watch first, then upload a face")
@@ -144,6 +145,7 @@ class ConnectionService : Service(), TitanGatt.Listener {
         const val ACTION_UPLOAD_FACE = "dev.noctan.chronix.UPLOAD_FACE"
         const val EXTRA_HEADING = "heading"
         const val EXTRA_BODY = "body"
+        const val EXTRA_TYPE = "type"
         const val EXTRA_URI = "uri"
         private const val CHANNEL = "watch"
         private const val PREFS = "chronix"
@@ -161,9 +163,9 @@ class ConnectionService : Service(), TitanGatt.Listener {
         fun sendTestNotification(ctx: Context) =
             send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_SEND_TEST_NOTIFICATION))
         /** Forward a phone notification the user chose to mirror to the watch. */
-        fun forwardNotification(ctx: Context, heading: String, body: String) =
+        fun forwardNotification(ctx: Context, heading: String, body: String, type: Int = TitanCommands.TYPE_OTHER) =
             send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_FORWARD_NOTIFICATION)
-                .putExtra(EXTRA_HEADING, heading).putExtra(EXTRA_BODY, body))
+                .putExtra(EXTRA_HEADING, heading).putExtra(EXTRA_BODY, body).putExtra(EXTRA_TYPE, type))
         /** Upload a watch-face file the user picked. Gated; does nothing until enabled. */
         fun uploadFace(ctx: Context, uri: android.net.Uri) =
             send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_UPLOAD_FACE)

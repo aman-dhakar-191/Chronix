@@ -99,8 +99,8 @@ class TitanGatt(
     }
 
     /** Push a phone notification to the watch. Gated; sends only when enabled. */
-    fun sendNotification(heading: String, body: String): Boolean =
-        writeCommand(TitanCommands.notification(heading, body, seq++))
+    fun sendNotification(heading: String, body: String, type: Int = TitanCommands.TYPE_OTHER): Boolean =
+        writeCommand(TitanCommands.notification(heading, body, seq++, type))
 
     /**
      * The one place that actually writes a command to the watch. It refuses any
