@@ -68,6 +68,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            Log.ring("Photo picked — building a face")
+            ConnectionService.uploadPhoto(this, uri)
+            toast("Building your face and sending it…")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val pad = dp(20)
@@ -101,9 +109,14 @@ class MainActivity : AppCompatActivity() {
             ConnectionService.syncTime(this)
             toast("Syncing the time…")
         })
-        col.addView(action("Watch faces", "Send a .watch face file to the watch") {
-            runCatching { pickFace.launch(arrayOf("*/*")) }
-                .onFailure { toast("No file picker available") }
+        col.addView(action("Watch faces", "Make one from a photo, or send a .watch file") {
+            AlertDialog.Builder(this)
+                .setTitle("Watch faces")
+                .setItems(arrayOf("Create from a photo", "Upload a .watch file")) { _, which ->
+                    if (which == 0) runCatching { pickPhoto.launch("image/*") }.onFailure { toast("No photo picker available") }
+                    else runCatching { pickFace.launch(arrayOf("*/*")) }.onFailure { toast("No file picker available") }
+                }
+                .show()
         })
         col.addView(action("Notifications", "Choose which apps forward to the watch") {
             startActivity(Intent(this, NotificationSettingsActivity::class.java))

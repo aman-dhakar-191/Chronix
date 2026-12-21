@@ -61,6 +61,26 @@ class ConnectionService : Service(), TitanGatt.Listener {
                         else g.startFaceUpload(bytes)
                     }
                 }
+                ACTION_UPLOAD_PHOTO -> {
+                    if (g == null) Log.ring("Connect to the watch first, then make a photo face")
+                    else {
+                        val uri = intent.getStringExtra(EXTRA_URI)?.let { android.net.Uri.parse(it) }
+                        val bmp = uri?.let {
+                            runCatching {
+                                contentResolver.openInputStream(it)?.use { s -> android.graphics.BitmapFactory.decodeStream(s) }
+                            }.getOrNull()
+                        }
+                        when {
+                            bmp == null -> Log.ring("Photo face: couldn't read the image")
+                            else -> {
+                                val square = centerSquare(bmp)
+                                val face = PhotoFace.build(this, square)
+                                if (face == null) Log.ring("Photo face: couldn't build the face file")
+                                else { Log.ring("Photo face: built ${face.size} bytes, sending to the watch"); g.startFaceUpload(face, TitanCommands.SLOT_PHOTO) }
+                            }
+                        }
+                    }
+                }
                 else -> return@let
             }
             if (g == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
@@ -135,6 +155,13 @@ class ConnectionService : Service(), TitanGatt.Listener {
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
     }
 
+    /** Crop a bitmap to a centered square (the largest that fits). */
+    private fun centerSquare(b: android.graphics.Bitmap): android.graphics.Bitmap {
+        val s = minOf(b.width, b.height)
+        if (s == b.width && s == b.height) return b
+        return android.graphics.Bitmap.createBitmap(b, (b.width - s) / 2, (b.height - s) / 2, s, s)
+    }
+
     override fun onDestroy() { gatt?.disconnect(); super.onDestroy() }
 
     companion object {
@@ -143,6 +170,7 @@ class ConnectionService : Service(), TitanGatt.Listener {
         const val ACTION_SEND_TEST_NOTIFICATION = "dev.noctan.chronix.TEST_NOTIFICATION"
         const val ACTION_FORWARD_NOTIFICATION = "dev.noctan.chronix.FORWARD_NOTIFICATION"
         const val ACTION_UPLOAD_FACE = "dev.noctan.chronix.UPLOAD_FACE"
+        const val ACTION_UPLOAD_PHOTO = "dev.noctan.chronix.UPLOAD_PHOTO"
         const val EXTRA_HEADING = "heading"
         const val EXTRA_BODY = "body"
         const val EXTRA_TYPE = "type"
@@ -169,6 +197,10 @@ class ConnectionService : Service(), TitanGatt.Listener {
         /** Upload a watch-face file the user picked. Gated; does nothing until enabled. */
         fun uploadFace(ctx: Context, uri: android.net.Uri) =
             send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_UPLOAD_FACE)
+                .putExtra(EXTRA_URI, uri.toString()))
+        /** Build a face from a photo the user picked, and upload it. Gated like a face upload. */
+        fun uploadPhoto(ctx: Context, uri: android.net.Uri) =
+            send(ctx, Intent(ctx, ConnectionService::class.java).setAction(ACTION_UPLOAD_PHOTO)
                 .putExtra(EXTRA_URI, uri.toString()))
     }
 }

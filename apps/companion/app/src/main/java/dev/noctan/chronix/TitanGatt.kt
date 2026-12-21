@@ -149,17 +149,20 @@ class TitanGatt(
      * blocks and sends start → begin → blocks → end, one write at a time (each
      * block waits for the watch's write confirmation, which paces the transfer).
      */
-    fun startFaceUpload(file: ByteArray): Boolean {
+    fun startFaceUpload(file: ByteArray, slot: Int = TitanCommands.SLOT_PRESET): Boolean {
         if (!FACE_UPLOAD_ENABLED) {
             listener.onLog("face upload not enabled yet (${file.size} bytes withheld)"); return false
         }
         if (gatt == null) { listener.onLog("Connect to the watch first, then upload a face"); return false }
         if (uploading) { listener.onLog("A face upload is already running"); return false }
+        // A preset carries the file size in the control packets; a photo face
+        // leaves it 0 there (the start packet has it), matching the official app.
+        val ctlSize = if (slot == TitanCommands.SLOT_PHOTO) 0 else file.size
         val chunk = (mtu - 6).coerceIn(20, 241)     // 3 bytes ATT header + 3 bytes d1 header
         faceQueue.clear()
         // Install control (0x27F1), then the file (0x27F6), then apply (0x27F1).
-        faceQueue += TitanCommands.faceInstallPrepare()
-        faceQueue += TitanCommands.faceInstallBegin(file.size)
+        faceQueue += TitanCommands.faceInstallPrepare(slot)
+        faceQueue += TitanCommands.faceInstallBegin(ctlSize, slot)
         faceQueue += TitanCommands.faceStart(file.size)
         faceQueue += TitanCommands.faceBegin()
         var off = 0
@@ -168,7 +171,7 @@ class TitanGatt(
             faceQueue += TitanCommands.faceData(file.copyOfRange(off, end)); off = end
         }
         faceQueue += TitanCommands.faceEnd(file)
-        faceQueue += TitanCommands.faceInstallApply(file.size)
+        faceQueue += TitanCommands.faceInstallApply(ctlSize, slot)
         faceDataTotal = faceQueue.count { it.bytes.size >= 2 && it.bytes[0] == 0xD1.toByte() && it.bytes[1] == 0x02.toByte() }
         faceDataSent = 0
         uploading = true

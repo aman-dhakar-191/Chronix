@@ -185,15 +185,22 @@ object TitanCommands {
     //   03 e4 03 ... + size     apply  (switches the watch to the new face)
     // Decoded from the official app's capture; without the apply the file lands
     // but the watch keeps the old face.
-    private fun installCtl(phase: Int, size: Int?): Packet {
-        val head = byteArrayOf(0x03, 0xE4.toByte(), phase.toByte(), 0x01, 0x00, 0x00, 0x00)
+    //
+    // The 4th byte is the face slot/kind. A preset (.watch file) uses 0x01 and
+    // carries the file size in the begin/apply tail. A photo face uses 0x03 and
+    // leaves the size 0 there (the start packet carries the real size). Both were
+    // read from captures of the official app.
+    const val SLOT_PRESET = 0x01
+    const val SLOT_PHOTO = 0x03
+    private fun installCtl(phase: Int, slot: Int, size: Int?): Packet {
+        val head = byteArrayOf(0x03, 0xE4.toByte(), phase.toByte(), slot.toByte(), 0x00, 0x00, 0x00)
         val tail = if (size == null) ByteArray(0)
-                   else byteArrayOf(0x01) + u32le(size) + byteArrayOf(0, 0, 0, 0, 0, 0)
+                   else byteArrayOf(slot.toByte()) + u32le(size) + byteArrayOf(0, 0, 0, 0, 0, 0)
         return Packet(Kind.FACE, Slot.WRITE_27F1, head + tail)
     }
-    fun faceInstallPrepare(): Packet = installCtl(0x02, null)
-    fun faceInstallBegin(size: Int): Packet = installCtl(0x01, size)
-    fun faceInstallApply(size: Int): Packet = installCtl(0x03, size)
+    fun faceInstallPrepare(slot: Int = SLOT_PRESET): Packet = installCtl(0x02, slot, null)
+    fun faceInstallBegin(size: Int, slot: Int = SLOT_PRESET): Packet = installCtl(0x01, slot, size)
+    fun faceInstallApply(size: Int, slot: Int = SLOT_PRESET): Packet = installCtl(0x03, slot, size)
 
     /** Last packet: a little-endian sum of every file byte, then the MD5 as text. */
     fun faceEnd(file: ByteArray): Packet {
