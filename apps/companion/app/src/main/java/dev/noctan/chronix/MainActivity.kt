@@ -69,11 +69,39 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            Log.ring("Photo picked — building a face")
-            ConnectionService.uploadPhoto(this, uri)
-            toast("Building your face and sending it…")
-        }
+        if (uri != null) buildFaceFromPhoto(uri)
+    }
+
+    /**
+     * Build a face from the picked photo here in the activity, where the one-time
+     * read permission for the image is valid, then save it and open the preview.
+     * Decoding and building run off the UI thread (the file is ~450 KB).
+     */
+    private fun buildFaceFromPhoto(uri: android.net.Uri) {
+        toast("Building your face…")
+        Thread {
+            val bmp = runCatching {
+                contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+            if (bmp == null) { main.post { toast("Couldn't read that image") }; return@Thread }
+            val square = centerSquare(bmp)
+            val face = PhotoFace.build(this, square)
+            if (face == null) { main.post { toast("Couldn't build the face") }; return@Thread }
+            Log.ring("Built a photo face (${face.size} bytes)")
+            val name = "photo-" + java.text.SimpleDateFormat("MMdd-HHmm", java.util.Locale.getDefault()).format(java.util.Date())
+            val f = FaceStore.save(this, name, face)
+            main.post {
+                startActivity(Intent(this, FacePreviewActivity::class.java)
+                    .putExtra(FacePreviewActivity.EXTRA_PATH, f.absolutePath))
+            }
+        }.start()
+    }
+
+    /** Crop a bitmap to a centered square (the largest that fits). */
+    private fun centerSquare(b: android.graphics.Bitmap): android.graphics.Bitmap {
+        val s = minOf(b.width, b.height)
+        if (s == b.width && s == b.height) return b
+        return android.graphics.Bitmap.createBitmap(b, (b.width - s) / 2, (b.height - s) / 2, s, s)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,12 +137,15 @@ class MainActivity : AppCompatActivity() {
             ConnectionService.syncTime(this)
             toast("Syncing the time…")
         })
-        col.addView(action("Watch faces", "Make one from a photo, or send a .watch file") {
+        col.addView(action("Watch faces", "Make one from a photo, preview it, then upload") {
             AlertDialog.Builder(this)
                 .setTitle("Watch faces")
-                .setItems(arrayOf("Create from a photo", "Upload a .watch file")) { _, which ->
-                    if (which == 0) runCatching { pickPhoto.launch("image/*") }.onFailure { toast("No photo picker available") }
-                    else runCatching { pickFace.launch(arrayOf("*/*")) }.onFailure { toast("No file picker available") }
+                .setItems(arrayOf("Create from a photo", "My faces", "Upload a .watch file")) { _, which ->
+                    when (which) {
+                        0 -> runCatching { pickPhoto.launch("image/*") }.onFailure { toast("No photo picker available") }
+                        1 -> showMyFaces()
+                        else -> runCatching { pickFace.launch(arrayOf("*/*")) }.onFailure { toast("No file picker available") }
+                    }
                 }
                 .show()
         })
@@ -210,6 +241,20 @@ class MainActivity : AppCompatActivity() {
     private fun refreshFace(pct: Int) {
         if (pct < 0 || pct >= 100) { faceProgress.visibility = View.GONE }
         else { faceProgress.visibility = View.VISIBLE; faceProgress.text = "Sending face… $pct%" }
+    }
+
+    /** List saved faces; tapping one opens its preview (where it can be uploaded). */
+    private fun showMyFaces() {
+        val faces = FaceStore.list(this)
+        if (faces.isEmpty()) { toast("No saved faces yet — create one from a photo"); return }
+        val names = faces.map { FaceStore.displayName(it) }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("My faces")
+            .setItems(names) { _, i ->
+                startActivity(Intent(this, FacePreviewActivity::class.java)
+                    .putExtra(FacePreviewActivity.EXTRA_PATH, faces[i].absolutePath))
+            }
+            .show()
     }
 
     // ---------------------------------------------------------------- agents card

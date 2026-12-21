@@ -72,6 +72,34 @@ object PhotoFace {
         return template
     }
 
+    /**
+     * Decode the main picture back out of a built face file, as a Bitmap. This is
+     * exactly what the watch will show, read from the very bytes that get uploaded,
+     * so the preview can't drift from what's sent. Returns null if the file has no
+     * recognisable picture.
+     */
+    fun decodePreview(face: ByteArray): Bitmap? {
+        val at = indexOf(face, PIC1_HEADER)
+        if (at < 0) return null
+        val start = at + PIC1_HEADER.size
+        if (start + SIZE * SIZE * 2 > face.size) return null
+        val out = IntArray(SIZE * SIZE)
+        var o = start
+        for (i in 0 until SIZE * SIZE) {
+            val lo = face[o].toInt() and 0xFF
+            val hi = face[o + 1].toInt() and 0xFF
+            out[i] = argb(lo or (hi shl 8)); o += 2
+        }
+        return Bitmap.createBitmap(out, SIZE, SIZE, Bitmap.Config.ARGB_8888)
+    }
+
+    /** Unpack a 16-bit 565 value into an opaque ARGB int (for the preview). */
+    private fun argb(v: Int): Int {
+        var r = (v ushr 11) and 0x1F; var g = (v ushr 5) and 0x3F; var b = v and 0x1F
+        r = (r shl 3) or (r ushr 2); g = (g shl 2) or (g ushr 4); b = (b shl 3) or (b ushr 2)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
     /** Pack an ARGB pixel into 16-bit 565. */
     private fun rgb565(argb: Int): Int {
         val rr = (argb ushr 16) and 0xFF

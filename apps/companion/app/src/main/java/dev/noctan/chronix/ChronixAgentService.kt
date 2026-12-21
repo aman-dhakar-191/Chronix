@@ -64,7 +64,56 @@ class ChronixAgentService : AgentToolService() {
             ConnectionService.syncTime(this)
             ToolResult.text("Syncing the watch's time now.")
         },
+        AgentTool(
+            name = "create_watch_face",
+            description = "Build a watch face from an image file on the phone and save it. " +
+                "Does NOT upload it — use upload_watch_face with the returned name.",
+            inputSchema = schema {
+                string("image_path", "Path to an image file on the phone", required = true)
+                string("name", "A name to save the face under (optional)")
+            },
+            readOnly = false,
+        ) { args ->
+            val path = args.optString("image_path").trim()
+            if (path.isEmpty()) return@AgentTool ToolResult.error("Give an image_path.")
+            val bmp = runCatching { android.graphics.BitmapFactory.decodeFile(path) }.getOrNull()
+                ?: return@AgentTool ToolResult.error("Couldn't read an image at that path.")
+            val face = PhotoFace.build(this, centerSquare(bmp))
+                ?: return@AgentTool ToolResult.error("Couldn't build the face.")
+            val name = args.optString("name").trim().ifEmpty {
+                "photo-" + java.text.SimpleDateFormat("MMdd-HHmm", java.util.Locale.getDefault()).format(java.util.Date())
+            }
+            val f = FaceStore.save(this, name, face)
+            Log.ring("Agent → built watch face '${FaceStore.displayName(f)}' (${face.size} bytes)")
+            ToolResult.json(JSONObject().apply {
+                put("name", FaceStore.displayName(f)); put("bytes", face.size)
+            })
+        },
+        AgentTool(
+            name = "upload_watch_face",
+            description = "Upload a saved watch face to the watch, by the name it was saved under.",
+            inputSchema = schema {
+                string("name", "The saved face's name (from create_watch_face or list)", required = true)
+            },
+            readOnly = false,
+        ) { args ->
+            if (!WatchState.connected) return@AgentTool ToolResult.error("The watch isn't connected right now.")
+            if (!rateOk()) return@AgentTool ToolResult.error("Too many actions just now — try again in a minute.")
+            val name = args.optString("name").trim()
+            val f = FaceStore.byName(this, name)
+                ?: return@AgentTool ToolResult.error("No saved face called '$name'.")
+            Log.ring("Agent → upload watch face '${FaceStore.displayName(f)}'")
+            ConnectionService.uploadSavedFace(this, f.absolutePath)
+            ToolResult.text("Uploading '${FaceStore.displayName(f)}' to the watch.")
+        },
     )
+
+    /** Crop a bitmap to a centered square (the largest that fits). */
+    private fun centerSquare(b: android.graphics.Bitmap): android.graphics.Bitmap {
+        val s = minOf(b.width, b.height)
+        if (s == b.width && s == b.height) return b
+        return android.graphics.Bitmap.createBitmap(b, (b.width - s) / 2, (b.height - s) / 2, s, s)
+    }
 
     companion object {
         // Keep an agent from spamming the watch: at most 5 sends a minute.
