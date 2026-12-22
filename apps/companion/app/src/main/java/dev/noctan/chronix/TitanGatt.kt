@@ -10,6 +10,8 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import java.util.UUID
 
 /**
@@ -79,6 +81,8 @@ class TitanGatt(
     private var uploading = false
     private var faceDataTotal = 0
     private var faceDataSent = 0
+    private var lastFaceWrite: TitanCommands.Packet? = null
+    private val main = Handler(Looper.getMainLooper())
 
     /**
      * Build the time-sync and a sample notification packet and LOG their exact
@@ -206,6 +210,7 @@ class TitanGatt(
             listener.onLog("Face upload: sent and applied")
             return
         }
+        lastFaceWrite = next
         if (!rawWrite(next)) {
             uploading = false; faceQueue.clear()
             listener.onFaceProgress(faceProgressPercent(), true)
@@ -216,6 +221,26 @@ class TitanGatt(
             faceDataSent++
             listener.onFaceProgress(faceProgressPercent(), false)
         }
+    }
+
+    // Is a packet the end-of-file marker (d1 03), or the "apply" control (03 e4 03)?
+    private fun isFaceEnd(p: TitanCommands.Packet?) =
+        p != null && p.bytes.size >= 2 && p.bytes[0] == 0xD1.toByte() && p.bytes[1] == 0x03.toByte()
+    private fun isFaceApply(p: TitanCommands.Packet?) =
+        p != null && p.bytes.size >= 3 && p.bytes[0] == 0x03.toByte() && p.bytes[1] == 0xE4.toByte() && p.bytes[2] == 0x03.toByte()
+
+    /**
+     * How long to pause after a write before sending the next one. Within a file
+     * the watch keeps up block-to-block, but after the end marker it verifies the
+     * file, and after "apply" it installs the face — both take a moment. Sending a
+     * photo was four installs back to back (preset ×3, then the photo) and they
+     * trod on each other, leaving a garbled face. Pausing here lets each finish,
+     * matching the gaps the official app leaves.
+     */
+    private fun pauseAfter(p: TitanCommands.Packet?): Long = when {
+        isFaceApply(p) -> 1500L   // let the watch finish installing before the next transfer
+        isFaceEnd(p) -> 700L      // let the watch verify the file before "apply"
+        else -> 0L
     }
 
     private fun faceProgressPercent(): Int =
@@ -283,8 +308,10 @@ class TitanGatt(
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             if (uploading) {                       // face upload: pump the next block, or stop on error
-                if (status == BluetoothGatt.GATT_SUCCESS) pumpFace()
-                else { uploading = false; faceQueue.clear(); listener.onLog("Face upload stopped (write failed, status $status)") }
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    val pause = pauseAfter(lastFaceWrite)   // let the watch finish an install before the next
+                    if (pause > 0) main.postDelayed({ pumpFace() }, pause) else pumpFace()
+                } else { uploading = false; faceQueue.clear(); listener.onLog("Face upload stopped (write failed, status $status)") }
                 return
             }
             val short = c.uuid.toString().substring(4, 8).uppercase()
