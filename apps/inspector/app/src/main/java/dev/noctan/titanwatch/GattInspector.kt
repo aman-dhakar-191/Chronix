@@ -8,6 +8,9 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import java.util.ArrayDeque
 import java.util.UUID
 
@@ -45,6 +48,17 @@ class GattInspector(
     private val report = StringBuilder()
     private val pendingReads = ArrayDeque<BluetoothGattCharacteristic>()
 
+    private val handler = Handler(Looper.getMainLooper())
+    private var target: BluetoothDevice? = null
+    private var autoConn = false
+    private var startMs = 0L
+    private var retryUntilMs = 0L   // 0 = no retry
+    private var attempts = 0
+    private var discovered = false
+
+    /** Seconds since this inspection started, for timing the connect window. */
+    private fun stamp(): String = "[+%.1fs]".format((SystemClock.elapsedRealtime() - startMs) / 1000.0)
+
     /**
      * Connect and list services, read-only.
      *
@@ -52,17 +66,37 @@ class GattInspector(
      * autoConnect=true is for connecting by address to a device that is not in
      * the scan list: the system waits and latches on the next time the device
      * is connectable. Useful for a watch whose Bluetooth only comes up briefly.
+     *
+     * retryForMs>0 keeps re-connecting after each drop until that budget runs
+     * out or services are discovered. Every connect and drop is timestamped so
+     * we can measure how long the watch's radio window stays up. Still read-only.
      */
-    fun inspect(device: BluetoothDevice, autoConnect: Boolean = false) {
+    fun inspect(device: BluetoothDevice, autoConnect: Boolean = false, retryForMs: Long = 0L) {
         report.clear()
+        target = device
+        autoConn = autoConnect
+        startMs = SystemClock.elapsedRealtime()
+        retryUntilMs = if (retryForMs > 0) startMs + retryForMs else 0L
+        attempts = 0
+        discovered = false
         line("Device: ${device.name ?: "(no name)"}  ${device.address}")
-        if (autoConnect) line("Waiting to connect (will latch when the watch next appears)…")
+        if (retryForMs > 0) line("Retrying read-only for ${retryForMs / 1000}s, timing each connect/drop…")
+        else if (autoConnect) line("Waiting to connect (will latch when the watch next appears)…")
+        connectOnce()
+    }
+
+    private fun connectOnce() {
+        val device = target ?: return
+        attempts++
+        line("${stamp()} connect attempt $attempts…")
         gatt = if (Build.VERSION.SDK_INT >= 23)
-            device.connectGatt(context, autoConnect, callback, BluetoothDevice.TRANSPORT_LE)
-        else device.connectGatt(context, autoConnect, callback)
+            device.connectGatt(context, autoConn, callback, BluetoothDevice.TRANSPORT_LE)
+        else device.connectGatt(context, autoConn, callback)
     }
 
     fun close() {
+        retryUntilMs = 0L
+        handler.removeCallbacksAndMessages(null)
         gatt?.disconnect()
         gatt?.close()
         gatt = null
@@ -73,15 +107,26 @@ class GattInspector(
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                line("Connected, discovering services…")
+                line("${stamp()} Connected (status $status), discovering services…")
                 g.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                line("Disconnected (status $status)")
+                line("${stamp()} Disconnected (status $status)")
                 g.close()
+                if (gatt === g) gatt = null
+                // Retry while there is budget left and we have not finished a scan.
+                if (!discovered && retryUntilMs > 0 && SystemClock.elapsedRealtime() < retryUntilMs) {
+                    handler.postDelayed({ connectOnce() }, 400)
+                } else if (!discovered && retryUntilMs > 0) {
+                    line("${stamp()} Gave up after $attempts attempts. The watch never stayed up long enough to read its services.")
+                    onDone(report.toString())
+                }
             }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            discovered = true   // got a usable window: stop retrying
+            retryUntilMs = 0L
+            line("${stamp()} Services discovered (status $status):")
             val allUuids = mutableListOf<UUID>()
             for (s in g.services) {
                 allUuids += s.uuid

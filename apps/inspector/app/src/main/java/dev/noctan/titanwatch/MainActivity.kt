@@ -52,13 +52,14 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             isSingleLine = true
         }
-        val connectByAddr = Button(this).apply { text = "Connect by address (read-only)" }
+        val connectByAddr = Button(this).apply { text = "Connect by address (read-only, keeps retrying)" }
+        val stop = Button(this).apply { text = "Stop" }
         val list = ListView(this)
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
         list.adapter = adapter
         logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f }
         root.addView(scan); root.addView(share)
-        root.addView(addr); root.addView(connectByAddr)
+        root.addView(addr); root.addView(connectByAddr); root.addView(stop)
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1.4f))
         setContentView(root)
@@ -81,18 +82,22 @@ class MainActivity : AppCompatActivity() {
                 logView.text = "That doesn't look like a Bluetooth address (expected AA:BB:CC:DD:EE:FF).\n"
                 return@setOnClickListener
             }
-            logView.text = "Connecting by address $mac (read-only).\n" +
-                "It will latch on the next time the watch's Bluetooth comes up, so leave it a minute.\n\n"
-            startInspect(bt.getRemoteDevice(mac), autoConnect = true)
+            logView.text = "Connecting by address $mac (read-only), retrying for 3 minutes.\n" +
+                "Leave the watch on its charger next to the phone; each connect and drop is timed below.\n\n"
+            startInspect(bt.getRemoteDevice(mac), autoConnect = true, retryForMs = 180_000)
+        }
+        stop.setOnClickListener {
+            inspector?.close()
+            logView.append("\nStopped.\n")
         }
     }
 
-    private fun startInspect(device: BluetoothDevice, autoConnect: Boolean) {
+    private fun startInspect(device: BluetoothDevice, autoConnect: Boolean, retryForMs: Long = 0L) {
         inspector?.close()
-        if (!autoConnect) logView.text = ""
+        if (retryForMs == 0L) logView.text = ""
         inspector = GattInspector(this,
             log = { s -> main.post { logView.append(s + "\n") } },
-            onDone = { r -> main.post { lastReport = r } }).also { it.inspect(device, autoConnect) }
+            onDone = { r -> main.post { lastReport = r } }).also { it.inspect(device, autoConnect, retryForMs) }
     }
 
     private val perms: Array<String>
