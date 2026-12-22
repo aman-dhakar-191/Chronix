@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
@@ -34,6 +35,23 @@ class FacePreviewActivity : AppCompatActivity() {
     private val density get() = resources.displayMetrics.density
     private fun dp(v: Int) = (v * density).toInt()
     private fun color(id: Int) = ContextCompat.getColor(this, id)
+
+    private var pendingFace: File? = null   // the photo face waiting to upload once the preset is set
+
+    // One-time picker for the watch's preset file (cfg_res.watch), kept privately.
+    private val pickPreset = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        when {
+            bytes == null -> toast("Couldn't read that file")
+            !PresetStore.looksLikePreset(bytes) -> toast("That isn't the preset file (pick cfg_res.watch)")
+            else -> {
+                PresetStore.save(this, bytes)
+                toast("Preset saved — sending your face now")
+                pendingFace?.let { doUpload(it) }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,10 +124,19 @@ class FacePreviewActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dim, -2)
             isEnabled = file != null
             setOnClickListener {
-                file?.let {
-                    ConnectionService.uploadSavedFace(this@FacePreviewActivity, it.absolutePath)
-                    android.widget.Toast.makeText(this@FacePreviewActivity, "Sending to the watch…", android.widget.Toast.LENGTH_SHORT).show()
-                    finish()
+                file?.let { f ->
+                    val isPhoto = bytes != null && bytes.size >= 3 &&
+                        bytes[0] == '7'.code.toByte() && bytes[1] == '2'.code.toByte() && bytes[2] == '0'.code.toByte()
+                    if (isPhoto && !PresetStore.has(this@FacePreviewActivity)) {
+                        // Need the watch's preset once before a photo face will show.
+                        pendingFace = f
+                        AlertDialog.Builder(this@FacePreviewActivity)
+                            .setTitle("One-time setup")
+                            .setMessage("To show a photo, the watch needs its own preset file first. Pick cfg_res.watch from your phone — you only do this once.")
+                            .setPositiveButton("Pick file") { _, _ -> runCatching { pickPreset.launch(arrayOf("*/*")) } }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    } else doUpload(f)
                 }
             }
         }
@@ -122,6 +149,14 @@ class FacePreviewActivity : AppCompatActivity() {
 
         setContentView(android.widget.ScrollView(this).apply { addView(col) })
     }
+
+    private fun doUpload(f: File) {
+        ConnectionService.uploadSavedFace(this, f.absolutePath)
+        toast("Sending to the watch…")
+        finish()
+    }
+
+    private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
 
     /** Crop a square bitmap into a circle at the given pixel size. */
     private fun roundify(src: Bitmap, size: Int): Bitmap {

@@ -102,6 +102,11 @@ class ChronixAgentService : AgentToolService() {
             val name = args.optString("name").trim()
             val f = FaceStore.byName(this, name)
                 ?: return@AgentTool ToolResult.error("No saved face called '$name'.")
+            val bytes = runCatching { f.readBytes() }.getOrNull()
+            val isPhoto = bytes != null && bytes.size >= 3 &&
+                bytes[0] == '7'.code.toByte() && bytes[1] == '2'.code.toByte() && bytes[2] == '0'.code.toByte()
+            if (isPhoto && !PresetStore.has(this))
+                return@AgentTool ToolResult.error("A photo face needs the watch's preset file set first. The user picks it once in Chronix (Watch faces → Set preset file).")
             Log.ring("Agent → upload watch face '${FaceStore.displayName(f)}'")
             ConnectionService.uploadSavedFace(this, f.absolutePath)
             ToolResult.text("Uploading '${FaceStore.displayName(f)}' to the watch.")

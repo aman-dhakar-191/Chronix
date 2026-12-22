@@ -151,12 +151,13 @@ class ConnectionService : Service(), TitanGatt.Listener {
 
     /**
      * A photo face needs the preset sent three times before it (the official app
-     * does this; the photo alone lands black on the watch). Preset uploads need none.
+     * does this; the photo alone lands black on the watch). The preset comes from
+     * the user's own phone (PresetStore), never bundled. Preset uploads need none.
      */
     private fun photoPreludes(slot: Int): List<ByteArray> {
         if (slot != TitanCommands.SLOT_PHOTO) return emptyList()
-        val base = runCatching { assets.open("preset_base.watch").use { it.readBytes() } }.getOrNull()
-            ?: return emptyList()
+        val base = PresetStore.read(this)
+            ?: run { Log.ring("No preset file set — pick cfg_res.watch in Chronix, or the photo may stay black"); return emptyList() }
         return listOf(base, base, base)
     }
 

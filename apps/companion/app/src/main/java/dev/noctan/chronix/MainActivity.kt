@@ -72,6 +72,18 @@ class MainActivity : AppCompatActivity() {
         if (uri != null) buildFaceFromPhoto(uri)
     }
 
+    // One-time: the watch's preset file (cfg_res.watch), kept privately, used as the
+    // base a photo face needs. Never bundled or sent to the repo.
+    private val pickPreset = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        when {
+            bytes == null -> toast("Couldn't read that file")
+            !PresetStore.looksLikePreset(bytes) -> toast("That isn't the preset file (pick cfg_res.watch)")
+            else -> { PresetStore.save(this, bytes); toast("Preset file saved") }
+        }
+    }
+
     /**
      * Build a face from the picked photo here in the activity, where the one-time
      * read permission for the image is valid, then save it and open the preview.
@@ -140,11 +152,12 @@ class MainActivity : AppCompatActivity() {
         col.addView(action("Watch faces", "Make one from a photo, preview it, then upload") {
             AlertDialog.Builder(this)
                 .setTitle("Watch faces")
-                .setItems(arrayOf("Create from a photo", "My faces", "Upload a .watch file")) { _, which ->
+                .setItems(arrayOf("Create from a photo", "My faces", "Upload a .watch file", "Set preset file")) { _, which ->
                     when (which) {
                         0 -> runCatching { pickPhoto.launch("image/*") }.onFailure { toast("No photo picker available") }
                         1 -> showMyFaces()
-                        else -> runCatching { pickFace.launch(arrayOf("*/*")) }.onFailure { toast("No file picker available") }
+                        2 -> runCatching { pickFace.launch(arrayOf("*/*")) }.onFailure { toast("No file picker available") }
+                        else -> runCatching { pickPreset.launch(arrayOf("*/*")) }.onFailure { toast("No file picker available") }
                     }
                 }
                 .show()
