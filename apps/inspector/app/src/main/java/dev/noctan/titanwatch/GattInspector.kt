@@ -55,6 +55,8 @@ class GattInspector(
     private var retryUntilMs = 0L   // 0 = no retry
     private var attempts = 0
     private var discovered = false
+    private var mtuAnswered = false
+    private var discoveryStarted = false
 
     /** Seconds since this inspection started, for timing the connect window. */
     private fun stamp(): String = "[+%.1fs]".format((SystemClock.elapsedRealtime() - startMs) / 1000.0)
@@ -118,17 +120,39 @@ class GattInspector(
         if (attempt < 4) handler.postDelayed({ scheduleDiscovery(g, attempt + 1) }, 3000)
     }
 
+    private fun beginDiscovery(g: BluetoothGatt) {
+        if (discoveryStarted || discovered || gatt !== g) return
+        discoveryStarted = true
+        val refreshed = refreshCache(g)
+        line("${stamp()} Cleared GATT cache: $refreshed. Discovering services…")
+        scheduleDiscovery(g, 0)
+    }
+
     private val callback = object : BluetoothGattCallback() {
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            mtuAnswered = true
+            line("${stamp()} MTU reply: $mtu (status $status) — the watch answered at the ATT level. Discovering…")
+            beginDiscovery(g)
+        }
+
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 line("${stamp()} Connected (status $status).")
                 runCatching { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
-                // The link holds ~15s but discovery was never completing: clear Android's
-                // stale GATT cache first, then discover, and re-issue discovery a few times
-                // inside the window in case the first request is dropped.
-                val refreshed = refreshCache(g)
-                line("${stamp()} Cleared GATT cache: $refreshed. Discovering services…")
-                scheduleDiscovery(g, 0)
+                mtuAnswered = false
+                discoveryStarted = false
+                // First test whether the watch's host answers ANYTHING at the ATT level:
+                // an MTU exchange. If it replies, the command processor is alive and we
+                // discover. If it never replies, the host is hung (radio up, app frozen).
+                line("${stamp()} Testing if the watch answers (MTU exchange)…")
+                val asked = runCatching { g.requestMtu(247) }.getOrDefault(false)
+                if (!asked) { line("${stamp()} requestMtu not accepted; going to discovery"); beginDiscovery(g) }
+                else handler.postDelayed({
+                    if (!mtuAnswered && gatt === g && !discovered) {
+                        line("${stamp()} No MTU reply after 4s — the watch's command processor isn't answering. Trying discovery anyway…")
+                        beginDiscovery(g)
+                    }
+                }, 4000)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 line("${stamp()} Disconnected (status $status)")
                 g.close()
