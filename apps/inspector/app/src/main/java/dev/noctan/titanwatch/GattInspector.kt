@@ -45,12 +45,21 @@ class GattInspector(
     private val report = StringBuilder()
     private val pendingReads = ArrayDeque<BluetoothGattCharacteristic>()
 
-    fun inspect(device: BluetoothDevice) {
+    /**
+     * Connect and list services, read-only.
+     *
+     * autoConnect=false is for a device you can see in a scan (connect now).
+     * autoConnect=true is for connecting by address to a device that is not in
+     * the scan list: the system waits and latches on the next time the device
+     * is connectable. Useful for a watch whose Bluetooth only comes up briefly.
+     */
+    fun inspect(device: BluetoothDevice, autoConnect: Boolean = false) {
         report.clear()
         line("Device: ${device.name ?: "(no name)"}  ${device.address}")
+        if (autoConnect) line("Waiting to connect (will latch when the watch next appears)…")
         gatt = if (Build.VERSION.SDK_INT >= 23)
-            device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-        else device.connectGatt(context, false, callback)
+            device.connectGatt(context, autoConnect, callback, BluetoothDevice.TRANSPORT_LE)
+        else device.connectGatt(context, autoConnect, callback)
     }
 
     fun close() {

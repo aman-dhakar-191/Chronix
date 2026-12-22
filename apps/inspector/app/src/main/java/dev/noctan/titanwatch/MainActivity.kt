@@ -2,6 +2,7 @@ package dev.noctan.titanwatch
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
@@ -15,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
@@ -44,11 +46,19 @@ class MainActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
         val scan = Button(this).apply { text = "Scan (Titan watches first)" }
         val share = Button(this).apply { text = "Share dump" }
+        val addr = EditText(this).apply {
+            setText(DEFAULT_WATCH_ADDR)
+            hint = "AA:BB:CC:DD:EE:FF"
+            textSize = 13f
+            isSingleLine = true
+        }
+        val connectByAddr = Button(this).apply { text = "Connect by address (read-only)" }
         val list = ListView(this)
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
         list.adapter = adapter
         logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f }
         root.addView(scan); root.addView(share)
+        root.addView(addr); root.addView(connectByAddr)
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1.4f))
         setContentView(root)
@@ -61,13 +71,28 @@ class MainActivity : AppCompatActivity() {
         }
         list.setOnItemClickListener { _, _, pos, _ ->
             stopScan()
-            val device = found.values.elementAt(pos)
-            inspector?.close()
-            logView.text = ""
-            inspector = GattInspector(this,
-                log = { s -> main.post { logView.append(s + "\n") } },
-                onDone = { r -> main.post { lastReport = r } }).also { it.inspect(device) }
+            startInspect(found.values.elementAt(pos), autoConnect = false)
         }
+        connectByAddr.setOnClickListener {
+            if (!hasPerms()) { askPerms(); return@setOnClickListener }
+            stopScan()
+            val mac = addr.text.toString().trim().uppercase()
+            if (!BluetoothAdapter.checkBluetoothAddress(mac)) {
+                logView.text = "That doesn't look like a Bluetooth address (expected AA:BB:CC:DD:EE:FF).\n"
+                return@setOnClickListener
+            }
+            logView.text = "Connecting by address $mac (read-only).\n" +
+                "It will latch on the next time the watch's Bluetooth comes up, so leave it a minute.\n\n"
+            startInspect(bt.getRemoteDevice(mac), autoConnect = true)
+        }
+    }
+
+    private fun startInspect(device: BluetoothDevice, autoConnect: Boolean) {
+        inspector?.close()
+        if (!autoConnect) logView.text = ""
+        inspector = GattInspector(this,
+            log = { s -> main.post { logView.append(s + "\n") } },
+            onDone = { r -> main.post { lastReport = r } }).also { it.inspect(device, autoConnect) }
     }
 
     private val perms: Array<String>
@@ -104,4 +129,9 @@ class MainActivity : AppCompatActivity() {
     private fun stopScan() { bt.bluetoothLeScanner?.stopScan(scanCallback) }
 
     override fun onDestroy() { stopScan(); inspector?.close(); super.onDestroy() }
+
+    companion object {
+        /** The watch's known BLE address; prefilled so connect-by-address is one tap. */
+        private const val DEFAULT_WATCH_ADDR = "50:C0:F0:19:2D:8F"
+    }
 }
