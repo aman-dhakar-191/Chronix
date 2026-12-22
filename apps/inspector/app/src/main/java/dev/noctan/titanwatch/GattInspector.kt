@@ -104,12 +104,31 @@ class GattInspector(
 
     private fun line(s: String) { report.appendLine(s); log(s) }
 
+    /** Clear Android's cached GATT database for this device (hidden refresh()). Read-only. */
+    private fun refreshCache(g: BluetoothGatt): Boolean = try {
+        (g.javaClass.getMethod("refresh").invoke(g) as? Boolean) ?: false
+    } catch (e: Exception) { false }
+
+    /** Kick service discovery now and re-issue it a few times inside the connection window. */
+    private fun scheduleDiscovery(g: BluetoothGatt, attempt: Int) {
+        if (discovered || gatt !== g) return
+        line("${stamp()} discovery request ${attempt + 1}")
+        val ok = g.discoverServices()
+        if (!ok) line("${stamp()} discoverServices() returned false")
+        if (attempt < 4) handler.postDelayed({ scheduleDiscovery(g, attempt + 1) }, 3000)
+    }
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                line("${stamp()} Connected (status $status), discovering services…")
+                line("${stamp()} Connected (status $status).")
                 runCatching { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
-                g.discoverServices()
+                // The link holds ~15s but discovery was never completing: clear Android's
+                // stale GATT cache first, then discover, and re-issue discovery a few times
+                // inside the window in case the first request is dropped.
+                val refreshed = refreshCache(g)
+                line("${stamp()} Cleared GATT cache: $refreshed. Discovering services…")
+                scheduleDiscovery(g, 0)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 line("${stamp()} Disconnected (status $status)")
                 g.close()
