@@ -53,13 +53,14 @@ class MainActivity : AppCompatActivity() {
             isSingleLine = true
         }
         val connectByAddr = Button(this).apply { text = "Connect by address (read-only, keeps retrying)" }
+        val rescue = Button(this).apply { text = "Rescue scan + grab (read-only)" }
         val stop = Button(this).apply { text = "Stop" }
         val list = ListView(this)
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
         list.adapter = adapter
         logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f }
         root.addView(scan); root.addView(share)
-        root.addView(addr); root.addView(connectByAddr); root.addView(stop)
+        root.addView(addr); root.addView(connectByAddr); root.addView(rescue); root.addView(stop)
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(ScrollView(this).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1.4f))
         setContentView(root)
@@ -86,10 +87,85 @@ class MainActivity : AppCompatActivity() {
                 "Leave the watch on its charger next to the phone; each connect and drop is timed below.\n\n"
             startInspect(bt.getRemoteDevice(mac), autoConnect = true, retryForMs = 180_000)
         }
+        rescue.setOnClickListener {
+            if (!hasPerms()) { askPerms(); return@setOnClickListener }
+            startRescue()
+        }
         stop.setOnClickListener {
+            rescueActive = false
+            stopScan(); stopRescueScan()
             inspector?.close()
             logView.append("\nStopped.\n")
         }
+    }
+
+    // ---- Rescue: continuous low-latency scan, grab the watch the instant it advertises ----
+    private var rescueActive = false
+    private var rescueBudgetEnd = 0L
+    private var rescueConnecting = false
+
+    private fun startRescue() {
+        rescueActive = true
+        rescueConnecting = false
+        rescueBudgetEnd = android.os.SystemClock.elapsedRealtime() + 240_000
+        logView.text = "Rescue scan (read-only), up to 4 minutes.\n" +
+            "Watching for the watch to advertise, then grabbing it instantly. Keep it on the charger by the phone.\n" +
+            "Tip: hold the crown through the Titan logo while this runs, in case it drops into update mode.\n\n"
+        startRescueScan()
+    }
+
+    private fun isWatchAdvert(result: ScanResult): Boolean {
+        val d = result.device
+        if (d.address.equals(DEFAULT_WATCH_ADDR, ignoreCase = true)) return true
+        val name = result.scanRecord?.deviceName ?: ""
+        if (name.contains("titan", true) || name.contains("90197", true)) return true
+        val uuids = result.scanRecord?.serviceUuids ?: emptyList()
+        return uuids.any {
+            val s = it.uuid.toString().lowercase()
+            s.startsWith("0000ffd0") || s.startsWith("000027f0") || s.startsWith("00002760")
+        }
+    }
+
+    private val rescueScanCb = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            if (!rescueActive || rescueConnecting) return
+            if (!isWatchAdvert(result)) return
+            val name = result.scanRecord?.deviceName ?: result.device.name ?: "(no name)"
+            val uuids = result.scanRecord?.serviceUuids?.joinToString { it.uuid.toString().substring(4, 8) } ?: ""
+            logView.append("ADVERT ${result.device.address}  $name  ${result.rssi} dBm  [$uuids] — grabbing…\n")
+            rescueConnecting = true
+            stopRescueScan()
+            startInspectRescue(result.device)
+        }
+    }
+
+    private fun startRescueScan() {
+        if (!rescueActive) return
+        if (android.os.SystemClock.elapsedRealtime() > rescueBudgetEnd) {
+            rescueActive = false
+            logView.append("\nRescue window ended. The watch never advertised, so nothing on the phone can reach it.\n")
+            return
+        }
+        bt.bluetoothLeScanner?.startScan(null,
+            ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), rescueScanCb)
+    }
+
+    private fun stopRescueScan() { runCatching { bt.bluetoothLeScanner?.stopScan(rescueScanCb) } }
+
+    private fun startInspectRescue(device: BluetoothDevice) {
+        inspector?.close()
+        inspector = GattInspector(this,
+            log = { s -> main.post { logView.append(s + "\n") } },
+            onDone = { r -> main.post {
+                lastReport = r
+                rescueConnecting = false
+                if (rescueActive && !r.contains("Services discovered")) {
+                    logView.append("Dropped before services — scanning again…\n")
+                    main.postDelayed({ startRescueScan() }, 300)
+                } else if (r.contains("Services discovered")) {
+                    rescueActive = false   // got it
+                }
+            } }).also { it.inspect(device, autoConnect = false) }
     }
 
     private fun startInspect(device: BluetoothDevice, autoConnect: Boolean, retryForMs: Long = 0L) {

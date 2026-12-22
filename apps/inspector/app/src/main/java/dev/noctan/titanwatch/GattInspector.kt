@@ -108,6 +108,7 @@ class GattInspector(
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 line("${stamp()} Connected (status $status), discovering services…")
+                runCatching { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
                 g.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 line("${stamp()} Disconnected (status $status)")
@@ -116,8 +117,9 @@ class GattInspector(
                 // Retry while there is budget left and we have not finished a scan.
                 if (!discovered && retryUntilMs > 0 && SystemClock.elapsedRealtime() < retryUntilMs) {
                     handler.postDelayed({ connectOnce() }, 400)
-                } else if (!discovered && retryUntilMs > 0) {
-                    line("${stamp()} Gave up after $attempts attempts. The watch never stayed up long enough to read its services.")
+                } else if (!discovered) {
+                    if (retryUntilMs > 0)
+                        line("${stamp()} Gave up after $attempts attempts. The watch never stayed up long enough to read its services.")
                     onDone(report.toString())
                 }
             }
