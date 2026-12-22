@@ -58,7 +58,7 @@ class ConnectionService : Service(), TitanGatt.Listener {
                             runCatching { contentResolver.openInputStream(it)?.use { s -> s.readBytes() } }.getOrNull()
                         }
                         if (bytes == null) Log.ring("Face upload: couldn't read the file")
-                        else g.startFaceUpload(bytes, slotFor(bytes))
+                        else g.startFaceUpload(bytes, slotFor(bytes), photoPreludes(slotFor(bytes)))
                     }
                 }
                 ACTION_UPLOAD_SAVED -> {
@@ -68,7 +68,11 @@ class ConnectionService : Service(), TitanGatt.Listener {
                             runCatching { java.io.File(it).readBytes() }.getOrNull()
                         }
                         if (bytes == null) Log.ring("Face upload: couldn't read the saved face")
-                        else { Log.ring("Uploading saved face (${bytes.size} bytes)…"); g.startFaceUpload(bytes, slotFor(bytes)) }
+                        else {
+                            val slot = slotFor(bytes)
+                            Log.ring("Uploading saved face (${bytes.size} bytes)…")
+                            g.startFaceUpload(bytes, slot, photoPreludes(slot))
+                        }
                     }
                 }
                 else -> return@let
@@ -143,6 +147,17 @@ class ConnectionService : Service(), TitanGatt.Listener {
             @Suppress("DEPRECATION") Notification.Builder(this)
         return b.setContentTitle("Chronix").setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
+    }
+
+    /**
+     * A photo face needs the preset sent three times before it (the official app
+     * does this; the photo alone lands black on the watch). Preset uploads need none.
+     */
+    private fun photoPreludes(slot: Int): List<ByteArray> {
+        if (slot != TitanCommands.SLOT_PHOTO) return emptyList()
+        val base = runCatching { assets.open("preset_base.watch").use { it.readBytes() } }.getOrNull()
+            ?: return emptyList()
+        return listOf(base, base, base)
     }
 
     override fun onDestroy() { gatt?.disconnect(); super.onDestroy() }

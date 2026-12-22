@@ -149,18 +149,42 @@ class TitanGatt(
      * blocks and sends start → begin → blocks → end, one write at a time (each
      * block waits for the watch's write confirmation, which paces the transfer).
      */
-    fun startFaceUpload(file: ByteArray, slot: Int = TitanCommands.SLOT_PRESET): Boolean {
+    /**
+     * Upload a face. [preludes] are other face files sent (to the preset slot)
+     * before the main one. The official Titan app, installing a photo face, first
+     * re-sends the current preset three times and only then the photo; sending the
+     * photo alone leaves it black on the watch, so a photo upload passes those
+     * three preset transfers here to match the app exactly.
+     */
+    fun startFaceUpload(
+        file: ByteArray,
+        slot: Int = TitanCommands.SLOT_PRESET,
+        preludes: List<ByteArray> = emptyList(),
+    ): Boolean {
         if (!FACE_UPLOAD_ENABLED) {
             listener.onLog("face upload not enabled yet (${file.size} bytes withheld)"); return false
         }
         if (gatt == null) { listener.onLog("Connect to the watch first, then upload a face"); return false }
         if (uploading) { listener.onLog("A face upload is already running"); return false }
+        faceQueue.clear()
+        for (p in preludes) enqueueTransfer(p, TitanCommands.SLOT_PRESET)
+        enqueueTransfer(file, slot)
+        faceDataTotal = faceQueue.count { it.bytes.size >= 2 && it.bytes[0] == 0xD1.toByte() && it.bytes[1] == 0x02.toByte() }
+        faceDataSent = 0
+        uploading = true
+        val extra = if (preludes.isEmpty()) "" else " (after ${preludes.size} base transfers)"
+        listener.onLog("Face upload: ${file.size} bytes in $faceDataTotal blocks$extra…")
+        listener.onFaceProgress(0, false)
+        pumpFace()
+        return true
+    }
+
+    /** Queue one full file transfer: install control, the file blocks, then apply. */
+    private fun enqueueTransfer(file: ByteArray, slot: Int) {
         // A preset carries the file size in the control packets; a photo face
         // leaves it 0 there (the start packet has it), matching the official app.
         val ctlSize = if (slot == TitanCommands.SLOT_PHOTO) 0 else file.size
         val chunk = (mtu - 6).coerceIn(20, 241)     // 3 bytes ATT header + 3 bytes d1 header
-        faceQueue.clear()
-        // Install control (0x27F1), then the file (0x27F6), then apply (0x27F1).
         faceQueue += TitanCommands.faceInstallPrepare(slot)
         faceQueue += TitanCommands.faceInstallBegin(ctlSize, slot)
         faceQueue += TitanCommands.faceStart(file.size)
@@ -172,13 +196,6 @@ class TitanGatt(
         }
         faceQueue += TitanCommands.faceEnd(file)
         faceQueue += TitanCommands.faceInstallApply(ctlSize, slot)
-        faceDataTotal = faceQueue.count { it.bytes.size >= 2 && it.bytes[0] == 0xD1.toByte() && it.bytes[1] == 0x02.toByte() }
-        faceDataSent = 0
-        uploading = true
-        listener.onLog("Face upload: ${file.size} bytes in $faceDataTotal blocks…")
-        listener.onFaceProgress(0, false)
-        pumpFace()
-        return true
     }
 
     private fun pumpFace() {
