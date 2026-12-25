@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.materialswitch.MaterialSwitch
+import io.github.amandhakar.agenttools.AgentTools
 
 /**
  * Chronix home screen.
@@ -292,6 +293,12 @@ class MainActivity : AppCompatActivity() {
         inner.addView(TextView(this).apply {
             text = "Agents can check the watch, sync its time, and send it a notification. They can't do anything else."
             textSize = 13f; setTextColor(color(R.color.chronix_muted)); setPadding(0, dp(6), 0, 0)
+        })
+        // Opens the SDK's shared screen: which agent apps may use Chronix, and what they did.
+        inner.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Agent apps"
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+            setOnClickListener { AgentTools.openAccessSettings(this@MainActivity) }
         })
         return card(inner)
     }
