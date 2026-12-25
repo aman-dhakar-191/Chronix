@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Overrides the SDK's night colours for its Agent access screen. -->
+    <color name="agent_tools_accent">@color/chronix_accent</color>
+    <color name="agent_tools_on_accent">@color/chronix_on_accent</color>
+</resources>

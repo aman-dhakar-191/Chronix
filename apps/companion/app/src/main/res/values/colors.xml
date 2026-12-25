@@ -8,4 +8,9 @@
     <color name="chronix_muted">#FF9A9AA2</color>
     <color name="chronix_positive">#FF6BD08A</color>
     <color name="chronix_negative">#FFE0808A</color>
+
+    <!-- The SDK's Agent access screen, in Chronix's teal and always dark like the rest of the app. -->
+    <color name="agent_tools_accent">@color/chronix_accent</color>
+    <color name="agent_tools_on_accent">@color/chronix_on_accent</color>
+    <bool name="agent_tools_dark_only">true</bool>
 </resources>

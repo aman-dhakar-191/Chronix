@@ -27,6 +27,6 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     // Agent Bridge: lets AI agents reach the watch through Aman's Agent Tools SDK.
-    implementation("aman-dhakar-191:agent-tools-sdk:0.14.3@aar")
+    implementation("aman-dhakar-191:agent-tools-sdk:0.15.0@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }
